@@ -19,7 +19,9 @@ Or run directly with [uv](https://docs.astral.sh/uv/):
 uvx opentraceai index .
 ```
 
-Requires Python 3.12+.
+Requires Python 3.12+. The graph database (LadybugDB) links against OpenSSL 3: Linux distros ship it,
+and on macOS (15 or later) install it with `brew install openssl@3`. Full-text search is a LadybugDB
+extension downloaded to `~/.lbdb/` the first time a graph is opened, so that first run needs network access.
 
 ## Quick Start
 
