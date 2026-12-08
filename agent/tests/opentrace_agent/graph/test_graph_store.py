@@ -1096,6 +1096,89 @@ class TestFtsSearchOrdering:
         assert "doc-browser-reqs" in [nid for nid, _ in results[:3]]
 
 
+class TestFtsUnavailable:
+    """A failed FTS install degrades search loudly, never silently.
+
+    The extension host keeps only recent LadybugDB releases, so a fresh
+    install of an older pinned release gets a 404 from ``INSTALL FTS``. That
+    used to be swallowed: every ranked search quietly turned into a substring
+    match on names (or an empty result), with nothing saying why.
+    """
+
+    @pytest.fixture()
+    def no_fts(self, monkeypatch):
+        real_execute = ladybug.Connection.execute
+
+        def execute(self, query, *args, **kwargs):
+            if isinstance(query, str) and query.strip().upper() in ("INSTALL FTS", "LOAD EXTENSION FTS"):
+                raise RuntimeError("IO exception: HTTP Returns: 404, Failed to download extension")
+            return real_execute(self, query, *args, **kwargs)
+
+        monkeypatch.setattr(ladybug.Connection, "execute", execute)
+
+    @pytest.fixture()
+    def degraded_store(self, tmp_path, no_fts):
+        s = GraphStore(str(tmp_path / "testdb"))
+        yield s
+        s.close()
+
+    def test_failure_is_recorded_and_warned(self, tmp_path, no_fts, caplog):
+        with caplog.at_level("WARNING", logger="opentrace_agent.store.graph_store"):
+            s = GraphStore(str(tmp_path / "testdb"))
+        try:
+            assert s.fts_available is False
+            assert "404" in (s.fts_error or "")
+            assert any("Full-text search is unavailable" in r.getMessage() for r in caplog.records)
+        finally:
+            s.close()
+
+    def test_store_still_opens_and_writes(self, degraded_store):
+        degraded_store.add_node("n1", "Function", "parseConfig", {"path": "a.py"})
+        assert degraded_store.get_node("n1") is not None
+
+    def test_ranked_search_raises_a_clear_error(self, degraded_store):
+        from opentrace_agent.store import FTSUnavailableError
+
+        with pytest.raises(FTSUnavailableError, match="FTS extension could not be installed"):
+            degraded_store._fts_search("config", 10)
+
+    def test_search_nodes_falls_back_to_substring(self, degraded_store):
+        degraded_store.add_node("n1", "Function", "parseConfig", {"path": "a.py"})
+        assert [n["id"] for n in degraded_store.search_nodes("config")] == ["n1"]
+
+    def test_retrieval_search_says_it_degraded(self, degraded_store):
+        from opentrace_agent.retrieval.search import search
+
+        degraded_store.add_node("n1", "Function", "parseConfig", {"path": "a.py"})
+        result = search(degraded_store, "config")
+        assert [h["id"] for h in result["hits"]] == ["n1"]
+        assert "Full-text search is unavailable" in result["warning"]
+
+    def test_source_search_cli_reports_it(self, tmp_path, no_fts):
+        import click
+
+        from opentrace_agent.cli.source_search import run_source_search
+
+        db_path = str(tmp_path / "testdb")
+        GraphStore(db_path).close()
+        with pytest.raises(click.ClickException, match="Full-text search is unavailable"):
+            run_source_search("config", db_path)
+
+    def test_fts_index_created_once_the_extension_is_available(self, tmp_path, no_fts, monkeypatch):
+        """A DB first opened without FTS gets its index on a later open that has it."""
+        db_path = str(tmp_path / "testdb")
+        s = GraphStore(db_path)
+        s.add_node("n1", "Function", "load_config", {"summary": "reads the config file"})
+        s.close()
+        monkeypatch.undo()
+        s = GraphStore(db_path)
+        try:
+            assert s.fts_available
+            assert [nid for nid, _ in s._fts_search("config", 10)] == ["n1"]
+        finally:
+            s.close()
+
+
 class TestVaultMembership:
     """Vault scoping resolves through ``CONTAINS`` edges, never a per-node
     property: a KnowledgeDoc is content-addressed by sha and can belong to

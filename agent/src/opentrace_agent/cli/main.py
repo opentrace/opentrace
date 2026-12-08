@@ -2149,6 +2149,12 @@ def _run_fts_query(
     limit: int,
 ) -> tuple[list[list], list[str]]:
     """Run an FTS query and return matching nodes with scores."""
+    from opentrace_agent.store import FTSUnavailableError
+
+    try:
+        store.require_fts()
+    except FTSUnavailableError as exc:
+        raise click.ClickException(str(exc)) from exc
     result = store._conn.execute(
         "CALL QUERY_FTS_INDEX('Node', 'node_fts', $query, top := $limit) RETURN node.id, node.name, node.type, score",
         parameters={"query": query_string, "limit": limit},

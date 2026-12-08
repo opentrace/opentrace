@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from opentrace_agent.store import GraphStore
+from opentrace_agent.store import FTSUnavailableError, GraphStore
 
 DEFAULT_LIMIT = 25
 LIMIT_CAP = 200
@@ -66,8 +66,12 @@ def search(
     # search returned no documents at all.
     scope_ids = store.vault_member_ids(vault_scope) if vault_scope is not None else None
 
+    warning: str | None = None
     try:
         fts = store._fts_search(query, limit * 3)
+    except FTSUnavailableError as exc:
+        fts = []
+        warning = f"{exc} Results are substring matches on node names, unranked."
     except Exception:
         fts = []
 
@@ -78,7 +82,11 @@ def search(
         hits = [_hit_from_node(n, score=None, query=query) for n in nodes]
         if scope_ids is not None:
             hits = [h for h in hits if h["id"] in scope_ids]
-        return {"hits": hits, "count": len(hits), "query": query}
+        result: dict[str, Any] = {"hits": hits, "count": len(hits), "query": query}
+        if warning:
+            # Say so rather than pass degraded results off as ranked ones.
+            result["warning"] = warning
+        return result
 
     # Materialise candidates first (still ranked), then collapse File /
     # KnowledgeDoc twins BEFORE truncating to `limit` — collapsing after the

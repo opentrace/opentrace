@@ -30,6 +30,22 @@ from opentrace_agent.gen.schema_gen import NODE_TYPE_INDEX_METADATA
 
 logger = logging.getLogger(__name__)
 
+
+class FTSUnavailableError(RuntimeError):
+    """The LadybugDB FTS extension isn't loaded, so ranked search can't run."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            f"Full-text search is unavailable: the LadybugDB FTS extension could not be "
+            f"installed (LadybugDB {_ladybug_version()}): {reason}"
+        )
+        self.reason = reason
+
+
+def _ladybug_version() -> str:
+    return str(getattr(ladybug, "__version__", "unknown"))
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -212,6 +228,9 @@ class GraphStore:
         # One-shot latch for the pre-rename cluster-property warning; see
         # _warn_if_only_legacy_clusters.
         self._warned_legacy_clusters = False
+        # Why the FTS extension failed to load, or None when it loaded. Set by
+        # _load_extensions; read via fts_available.
+        self.fts_error: str | None = None
         self._load_extensions()
         if not read_only:
             self._ensure_schema()
@@ -219,12 +238,41 @@ class GraphStore:
     # -- schema ----------------------------------------------------------
 
     def _load_extensions(self) -> None:
-        """Install and load the FTS extension (required for full-text search)."""
+        """Load the FTS extension, installing it on first use.
+
+        LadybugDB ships FTS as a separately downloaded extension, cached under
+        ``~/.lbdb/extension/<version>/``. ``LOAD`` is tried first: it is
+        idempotent and works offline once the extension is cached. Only on a
+        miss do we ``INSTALL`` (a download from extension.ladybugdb.com) and
+        load again.
+
+        A failure is NOT fatal — the store still works and search degrades to
+        substring matching on names — but it must be loud: the extension host
+        keeps only the most recent LadybugDB releases, so a fresh install of a
+        pinned older release silently lost ranked search before this warned.
+        """
+        try:
+            self._conn.execute("LOAD EXTENSION FTS")
+            return
+        except RuntimeError:
+            pass  # not installed yet — fall through to INSTALL
         try:
             self._conn.execute("INSTALL FTS")
             self._conn.execute("LOAD EXTENSION FTS")
-        except RuntimeError:
-            pass  # already installed/loaded
+        except RuntimeError as exc:
+            self.fts_error = str(exc).strip()
+            logger.warning(
+                "Full-text search is unavailable: the LadybugDB FTS extension could not be "
+                "installed (LadybugDB %s): %s. Search falls back to substring matching on "
+                "node names.",
+                _ladybug_version(),
+                self.fts_error,
+            )
+
+    @property
+    def fts_available(self) -> bool:
+        """Whether the FTS extension loaded, i.e. ranked search can run."""
+        return self.fts_error is None
 
     def _ensure_schema(self) -> None:
         stmts = [
@@ -240,7 +288,10 @@ class GraphStore:
         except RuntimeError:
             pass  # column already exists
 
-        # FTS index (also not idempotent).
+        # FTS index (also not idempotent). Without the extension the CALL
+        # can't bind; it is created on the first writable open that has it.
+        if not self.fts_available:
+            return
         try:
             self._conn.execute("CALL CREATE_FTS_INDEX('Node', 'node_fts', ['search_text'], stemmer := 'porter')")
         except RuntimeError:
@@ -1460,6 +1511,11 @@ class GraphStore:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    def require_fts(self) -> None:
+        """Raise :class:`FTSUnavailableError` unless ranked search can run."""
+        if self.fts_error is not None:
+            raise FTSUnavailableError(self.fts_error)
+
     # -- private helpers -------------------------------------------------
 
     def _fts_search(self, query: str, limit: int) -> list[tuple[str, float]]:
@@ -1472,7 +1528,10 @@ class GraphStore:
         much weaker one that merely arrived earlier. (Observed: a query where
         the second-best hit, a KnowledgeDoc, came back last behind six hits
         scoring a third as high — invisible at any sane limit.)
+
+        Raises :class:`FTSUnavailableError` when the extension isn't loaded.
         """
+        self.require_fts()
         result = self._conn.execute(
             "CALL QUERY_FTS_INDEX('Node', 'node_fts', $query, top := $limit) RETURN node.id, score",
             parameters={"query": query, "limit": limit},
