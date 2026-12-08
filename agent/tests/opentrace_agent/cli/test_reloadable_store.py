@@ -20,7 +20,7 @@ import os
 
 import pytest
 
-pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from opentrace_agent.cli.main import _ReloadableStore  # noqa: E402
 from opentrace_agent.store import GraphStore  # noqa: E402

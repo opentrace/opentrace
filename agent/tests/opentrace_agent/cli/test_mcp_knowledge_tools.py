@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 pytest.importorskip("networkx")
 
 from opentrace_agent.cli.mcp_server import create_mcp_server  # noqa: E402

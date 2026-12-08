@@ -18,7 +18,7 @@ A writer (local-vault compile / index) killed mid-write leaves LadybugDB
 ``.wal`` / ``.shadow`` files that a read-only open can't replay. `serve` must
 recover (replay in a subprocess) instead of refusing to start.
 
-real_ladybug segfaults if a DB path is opened more than once in a single
+ladybug segfaults if a DB path is opened more than once in a single
 process, so every DB open below — including fixture setup — runs in its own
 subprocess; the test process opens the DB exactly once, via the code under test.
 """
@@ -30,7 +30,7 @@ import sys
 
 import pytest
 
-real_ladybug = pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from opentrace_agent.cli import main as main_mod  # noqa: E402
 

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 pytest.importorskip("networkx")
 
 from click.testing import CliRunner  # noqa: E402

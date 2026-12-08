@@ -274,10 +274,10 @@ class TestRowToNode:
 
 
 # ---------------------------------------------------------------------------
-# GraphStore integration tests (require real_ladybug)
+# GraphStore integration tests (require ladybug)
 # ---------------------------------------------------------------------------
 
-ladybug = pytest.importorskip("real_ladybug")
+ladybug = pytest.importorskip("ladybug")
 
 from opentrace_agent.store import GraphStore  # noqa: E402
 
@@ -1177,6 +1177,71 @@ class TestFtsUnavailable:
             assert [nid for nid, _ in s._fts_search("config", 10)] == ["n1"]
         finally:
             s.close()
+
+
+class TestFtsIndexGeneration:
+    """An FTS index built by an older LadybugDB is rebuilt once, in place.
+
+    LadybugDB 0.21 changed its string hash without changing the storage
+    version, so an index built by real-ladybug <= 0.15 fails on non-ASCII
+    terms (and on the deletes a re-index runs) — upstream issue #1092. A DB
+    without the StoreInfo marker is treated as one of those.
+    """
+
+    def _drop_marker(self, db_path: str) -> None:
+        s = GraphStore(db_path)
+        s._conn.execute("MATCH (i:StoreInfo) DELETE i")
+        s.close()
+
+    def test_fresh_db_is_marked(self, store):
+        from opentrace_agent.store.graph_store import _FTS_GENERATION, _FTS_GENERATION_KEY
+
+        assert store._store_info(_FTS_GENERATION_KEY) == _FTS_GENERATION
+
+    def test_unmarked_db_is_rebuilt_and_keeps_its_data(self, tmp_path, caplog):
+        from opentrace_agent.store.graph_store import _FTS_GENERATION, _FTS_GENERATION_KEY
+
+        db_path = str(tmp_path / "testdb")
+        s = GraphStore(db_path)
+        s.add_node("doc", "File", "café→naïve.md", {"summary": "Zürich notes"})
+        s.close()
+        self._drop_marker(db_path)
+
+        with caplog.at_level("INFO", logger="opentrace_agent.store.graph_store"):
+            s = GraphStore(db_path)
+        try:
+            assert any("Rebuilding the full-text index" in r.getMessage() for r in caplog.records)
+            assert s._store_info(_FTS_GENERATION_KEY) == _FTS_GENERATION
+            assert [nid for nid, _ in s._fts_search("zürich", 10)] == ["doc"]
+            s.add_node("doc", "File", "café→naïve.md", {"summary": "Zürich notes, v2"})
+            assert s.get_stats()["total_nodes"] == 1
+        finally:
+            s.close()
+
+    def test_marked_db_is_not_rebuilt(self, tmp_path, caplog):
+        db_path = str(tmp_path / "testdb")
+        GraphStore(db_path).close()
+        with caplog.at_level("INFO", logger="opentrace_agent.store.graph_store"):
+            GraphStore(db_path).close()
+        assert not any("Rebuilding" in r.getMessage() for r in caplog.records)
+
+    def test_read_only_open_of_unmarked_db_warns(self, tmp_path, caplog):
+        db_path = str(tmp_path / "testdb")
+        GraphStore(db_path).close()
+        self._drop_marker(db_path)
+        with caplog.at_level("WARNING", logger="opentrace_agent.store.graph_store"):
+            GraphStore(db_path, read_only=True).close()
+        assert any("built by an older LadybugDB" in r.getMessage() for r in caplog.records)
+
+    def test_read_only_open_without_storeinfo_table_warns(self, tmp_path, caplog):
+        """A DB no writable open has touched since the upgrade has no StoreInfo table."""
+        db_path = str(tmp_path / "testdb")
+        s = GraphStore(db_path)
+        s._conn.execute("DROP TABLE StoreInfo")
+        s.close()
+        with caplog.at_level("WARNING", logger="opentrace_agent.store.graph_store"):
+            GraphStore(db_path, read_only=True).close()
+        assert any("built by an older LadybugDB" in r.getMessage() for r in caplog.records)
 
 
 class TestVaultMembership:

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-real_ladybug = pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from starlette.testclient import TestClient  # noqa: E402
 

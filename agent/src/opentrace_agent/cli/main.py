@@ -40,7 +40,7 @@ from opentrace_agent.cli.workspace import (
 )
 
 if TYPE_CHECKING:
-    # Imported lazily at runtime (real_ladybug is a heavy native dep, and the
+    # Imported lazily at runtime (ladybug is a heavy native dep, and the
     # wiki stack pulls the LLM SDKs); only the type annotations need the names
     # at module scope.
     from opentrace_agent.store import GraphStore
@@ -1598,7 +1598,7 @@ def mcp_cmd(db_path: str | None, verbose: bool) -> None:
 def _replay_db_journal(resolved_db: str) -> None:
     """Replay a LadybugDB write journal by opening the DB read-write once.
 
-    Run in a SEPARATE process on purpose: real_ladybug segfaults if the same
+    Run in a SEPARATE process on purpose: ladybug segfaults if the same
     DB path is opened more than once within a single process, so `serve` (which
     must then open the DB read-only itself) can't do the replay in-process.
     Opening read-write replays the WAL / shadow pages and closing checkpoints
@@ -1608,7 +1608,7 @@ def _replay_db_journal(resolved_db: str) -> None:
     import sys
 
     child = (
-        "import sys, real_ladybug as lb\n"
+        "import sys, ladybug as lb\n"
         "db = lb.Database(sys.argv[1], read_only=False)\n"  # replays the journal
         "lb.Connection(db).execute('MATCH (n) RETURN count(n)').get_next()\n"
         "db.close()\n"  # checkpoints -> clears .wal / .shadow
@@ -1637,7 +1637,7 @@ def _open_readonly_with_recovery(resolved_db: str) -> "GraphStore":
     with read-write mode to replay shadow pages".
 
     Detect that via the journal files (not by trying a read-only open first:
-    real_ladybug segfaults on a second open in the same process, so we must
+    ladybug segfaults on a second open in the same process, so we must
     open here exactly once) and replay them in a subprocess before opening.
     """
     from opentrace_agent.store import GraphStore

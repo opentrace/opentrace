@@ -6,6 +6,8 @@ Install the `opentraceai` command-line tool to index repositories and run an MCP
 
 - **Python 3.12+**
 - **[`uv`](https://docs.astral.sh/uv/)** recommended — makes `uvx` and isolated installs trivial. See the [`uv` install guide](https://docs.astral.sh/uv/getting-started/installation/).
+- **OpenSSL 3.** The graph database (LadybugDB) links against it. Linux distros ship it; on macOS run `brew install openssl@3`. macOS 15 or later is required.
+- **Network access on first use.** Full-text search is a LadybugDB extension downloaded to `~/.lbdb/` the first time a graph is opened.
 
 ## Install
 

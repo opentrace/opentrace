@@ -24,6 +24,18 @@ Claude Code isn't installed. See the [Claude Code install guide](https://docs.an
 - **No write permissions on `.opentrace/`.** The database is written to `.opentrace/index.db` at the repo root. If the directory exists but isn't writable, indexing hangs on the first save. Fix: `chmod -R u+w .opentrace/` or delete the directory and re-index.
 - **Not in a git repo.** `opentraceai` walks up from your current directory looking for the git root. If there isn't one, it falls back to the current directory — make sure that's what you want.
 
+## `Could not find lbug C API shared library` / `libssl.3.dylib` not loaded
+
+The graph database needs OpenSSL 3. On macOS, `brew install openssl@3` and run the command again.
+
+## "Full-text search is unavailable"
+
+The LadybugDB full-text search extension couldn't be downloaded (it's fetched from `extension.ladybugdb.com` into `~/.lbdb/` on first use). Search still runs, but as unranked substring matches on node names. Check network access to that host, then run the command again. If you've pinned an old `opentraceai`, upgrade it: the extension host only keeps the most recent LadybugDB releases.
+
+## "built by an older LadybugDB release"
+
+The graph was indexed by an older OpenTrace. Run `opentraceai index` once; it rebuilds the full-text index in place (seconds, no data lost). Until then, searches for non-ASCII terms fail. After that, older OpenTrace versions can't open the graph.
+
 ## Browser shows "unsupported browser"
 
 OpenTrace needs Cross-Origin Isolation, which means:

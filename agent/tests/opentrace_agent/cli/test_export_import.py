@@ -21,7 +21,7 @@ import zipfile
 
 import pytest
 
-pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from opentrace_agent.cli.export_import import export_database, import_database  # noqa: E402
 from opentrace_agent.store import GraphStore  # noqa: E402

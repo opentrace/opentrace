@@ -1092,6 +1092,45 @@ wheels = [
 ]
 
 [[package]]
+name = "ladybug"
+version = "0.23.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/31/86/92d9c9b26be43abaef85570da2ce354b31f5affda9872c2c546d06307c3a/ladybug-0.23.1.tar.gz", hash = "sha256:bffb942bb009195e437c049345199f1f88dbd52bf314d30f0922fa51c63881b0", size = 10858106, upload-time = "2026-11-29T21:58:37.69Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/31/e2/b81cabb73dc98c9c44223ad5b420154f06e680a139490d4d8ee4156597d0/ladybug-0.23.1-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:d132c6284c381e90360bd4c38c68e486b1230643fe2ab3b779873300bf2041fb", size = 5903695, upload-time = "2026-11-29T21:57:27.884Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/20/2cb2100754fc3531ef173fdc7209301ebc18f030432a92a14bf63abea633/ladybug-0.23.1-cp312-cp312-macosx_15_0_x86_64.whl", hash = "sha256:85de2f45fa78e2ca0bb85adf24fe293918aa75c04e4abdc2fab20b804ef7bd61", size = 6196473, upload-time = "2026-11-29T21:57:29.924Z" },
+    { url = "https://files.pythonhosted.org/packages/36/c7/3e9fb71528bc9fb4c05f6d25dcdd62a16dda28ae2d44b970e402072251dc/ladybug-0.23.1-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:30a035240c7eabd2b46910e97b69db10df2f0e846875c0cee71d829244578639", size = 9354127, upload-time = "2026-11-29T21:57:32.141Z" },
+    { url = "https://files.pythonhosted.org/packages/16/7a/f93113759be9f37059a6ff9e33bb7f85c44f9018a239e8a0e0d714d491ad/ladybug-0.23.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c3cdb5fe66b02c48d96bdf4ea0e9b8a6c672c4917895c690d7c48dbe6a82cd3a", size = 10400550, upload-time = "2026-11-29T21:57:34.722Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/f7/5a6d5f0768ccdb09a89620f580cea9f4abe697a5cf9cfa8e03762b9da974/ladybug-0.23.1-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:3ba45661cc52e26518b131693e87d14f4566ad15524b12fd6210045569e1deab", size = 10174789, upload-time = "2026-11-29T21:57:37.485Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/75/9b52239d237b9bb649e251cbce7f7b8b37ee096083fa023cd5e41b25c7a5/ladybug-0.23.1-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:7e434a7a562859ac2a05fc299961fdbcaa850ce9f63c70eb6162a62f891600a3", size = 11242761, upload-time = "2026-11-29T21:57:40.262Z" },
+    { url = "https://files.pythonhosted.org/packages/d6/cd/b9fe922220db5be20fb87155130f6583c1795a90915dc2f4b461059e8a9f/ladybug-0.23.1-cp312-cp312-win_amd64.whl", hash = "sha256:a065009ff0b86a3e5d116ba54cf3f3dc1af02ea50de47ec705b6aff949f0ac83", size = 6008479, upload-time = "2026-11-29T21:57:42.614Z" },
+    { url = "https://files.pythonhosted.org/packages/90/fe/bc19c67f34cca7535cd9594c283f8d255db888d07b4550e338d28e2bd12d/ladybug-0.23.1-cp312-cp312-win_arm64.whl", hash = "sha256:698141f275fc8c2ea40a048f30a04a7d6c44bb0e9727237fe05447bf2c7cb450", size = 8476386, upload-time = "2026-11-29T21:57:44.759Z" },
+    { url = "https://files.pythonhosted.org/packages/84/82/6d47139e77798c3d269b786f178bf4490875d14f9d1485d10140a2b29664/ladybug-0.23.1-cp313-cp313-macosx_15_0_arm64.whl", hash = "sha256:f264835bd2548c8d6d95714f516589eee710eff377919a0d895b8e4db2483b6a", size = 5904016, upload-time = "2026-11-29T21:57:47.016Z" },
+    { url = "https://files.pythonhosted.org/packages/22/1a/a7e3eb525f241a8ed294fc8ee5a35ca7bc573c832a84215b8fa9a1cec5b7/ladybug-0.23.1-cp313-cp313-macosx_15_0_x86_64.whl", hash = "sha256:90dcf5df8e510b7bf1729fdb543dedfbfcf3251b99b0c95e3cc972cdfe2fc23b", size = 6196321, upload-time = "2026-11-29T21:57:49.01Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/9f/0114269ce83793feb7bcd043fb36a29404addd9c77d4208f2a3a1619b762/ladybug-0.23.1-cp313-cp313-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1e99e6174a01df31260f864cfec50a505dad9ff499bc2273b6f51ad1b5f93540", size = 9355119, upload-time = "2026-11-29T21:57:51.153Z" },
+    { url = "https://files.pythonhosted.org/packages/69/5d/5aeea67fdff688aa4cf3daacd7ac565574f21fca0c688eb15b559166bca6/ladybug-0.23.1-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7356e35b777d3d549510a5a994e306a4315a6e1953b165246804a018d12dd9ea", size = 10400207, upload-time = "2026-11-29T21:57:53.774Z" },
+    { url = "https://files.pythonhosted.org/packages/62/ca/88ce8c07e7f388216ca82457735bc93e9ac645e8403d9b39ae4684fa4bf7/ladybug-0.23.1-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:0e9364aa1cf7915c2c22879b9703dc243652c75623c28f9b5310862916632b82", size = 10175593, upload-time = "2026-11-29T21:57:56.405Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/86/7f5a2fef60c3782c0f74489ec833557123fe204c4b17adf1de05d2d1d333/ladybug-0.23.1-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:f6191375617660b452720b495778b2d9d1595e0135f39f0bfee3efde53e0ce0a", size = 11242052, upload-time = "2026-11-29T21:57:59.095Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/80/420907412b3f13baa81e200824bdde54994374a6040c17b6827f4cd22b19/ladybug-0.23.1-cp313-cp313-win_amd64.whl", hash = "sha256:6feddfa96d7fed98ce9f03ff29f83fe143a16e2514e779a630db83f8bc9f8d06", size = 6008636, upload-time = "2026-11-29T21:58:01.493Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/c7/1ab349230a245f94405d4ad2c01e61c35ce6e63b490833771f64f87fcaa9/ladybug-0.23.1-cp313-cp313-win_arm64.whl", hash = "sha256:64392709e79b17bddfc41e6225cc3f9185ea80e2fb4da8091795411726a0c2f3", size = 8476264, upload-time = "2026-11-29T21:58:03.314Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/2c/468818cd7eeeeeebd445d983532dfa002738fb61cffafc0f9b05c051a180/ladybug-0.23.1-cp314-cp314-macosx_15_0_arm64.whl", hash = "sha256:111c4b7abd34e40f204f4f4c311fea9fedbd1119df2a500735335c55a80b2750", size = 5905122, upload-time = "2026-11-29T21:58:05.543Z" },
+    { url = "https://files.pythonhosted.org/packages/43/f6/ce4d78cef5a8c2d6e1ff7f44cf3e72ac2dd1422f2160d27f25bb966acc86/ladybug-0.23.1-cp314-cp314-macosx_15_0_x86_64.whl", hash = "sha256:69a3b2d54e15620ba5e940490afe8e42184c722c36e4783393e794c1b211af92", size = 6196801, upload-time = "2026-11-29T21:58:07.297Z" },
+    { url = "https://files.pythonhosted.org/packages/db/cf/f0d66f8b3d547eaa9457dec350ff034d7821f30e435d8d1107f7e7c2f9db/ladybug-0.23.1-cp314-cp314-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3b916ec38d64df67441ca9bd5e036ba73f5eb5bb7e8499c5252ec3301401db21", size = 9355665, upload-time = "2026-11-29T21:58:09.309Z" },
+    { url = "https://files.pythonhosted.org/packages/05/70/7d562a0db4ccbe1106ca31a58d15c34bc572ffc7ac31b523159e2b7b2b6b/ladybug-0.23.1-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:56698f909df71469df902307cde46e878123e78304c5ae7548830785a563d039", size = 10399553, upload-time = "2026-11-29T21:58:11.608Z" },
+    { url = "https://files.pythonhosted.org/packages/02/58/ff188e6abf41d09c13919499691aa8145bb585a2df40cc438c308bd7d652/ladybug-0.23.1-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:2b413cdcf33232a9ff55473c289b2311042ba29361e1cc82f6f1b581e5b18cb7", size = 10175909, upload-time = "2026-11-29T21:58:13.974Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/36/c1aec1f89d51db809d0a5688ab144f292a5f214b067611c8c62af02ec714/ladybug-0.23.1-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:9a1b3fba791f68a296b2e4bad860f6535a9a13f142025681299dc1f4f76f6b52", size = 11242290, upload-time = "2026-11-29T21:58:16.354Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/e8/69bcb16d077090d37408701f7d922d6b6e1d693c5ee47c3278592dd0ef0e/ladybug-0.23.1-cp314-cp314-win_amd64.whl", hash = "sha256:c5a69617be4ff4f7849a21f0770215d376e42c787ab0b08102749a956b7b0cb4", size = 6008089, upload-time = "2026-11-29T21:58:18.835Z" },
+    { url = "https://files.pythonhosted.org/packages/9d/43/9a84cc62a9aa9f9ac67e5b7951f33b5993405b58e830cf18eb35c05037b9/ladybug-0.23.1-cp314-cp314-win_arm64.whl", hash = "sha256:5a6e5844d27c788dda82a2a02e40e01c64f471f05c506b486be775c1a956fc71", size = 8476715, upload-time = "2026-11-29T21:58:20.689Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/4d/8ffb1919b67b663bf53cf3e9b9f65f1b9de5b9077822989cc442228314a5/ladybug-0.23.1-cp315-cp315-macosx_15_0_arm64.whl", hash = "sha256:694ad4ffe020e52e780d160cbd6b218a9ecf78204d27e45e68cee0e200759973", size = 5905314, upload-time = "2026-11-29T21:58:22.861Z" },
+    { url = "https://files.pythonhosted.org/packages/08/93/50847a92e64d3dce865c86a553dd0d403798043c2a0ebfcfeb258e8707d4/ladybug-0.23.1-cp315-cp315-macosx_15_0_x86_64.whl", hash = "sha256:60ba073a12f8982ba7b8b2df08ad28de7f89fc4bbddf150c90987ad40267d638", size = 6196656, upload-time = "2026-11-29T21:58:24.627Z" },
+    { url = "https://files.pythonhosted.org/packages/37/3a/3e18119ef6f39aa14d9623ba42ce5947f04cc20fae90a2109f9c35ac9a9a/ladybug-0.23.1-cp315-cp315-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c90be4a3d6b2f378699a7798d898c77a7578e6d00b4b8892a0b26fa7cf3a88f1", size = 9355414, upload-time = "2026-11-29T21:58:26.407Z" },
+    { url = "https://files.pythonhosted.org/packages/11/7a/e99cb0d1a1cbd2f9d587c8af0bc4496ad8e39049818ef98e78a3393dfec3/ladybug-0.23.1-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:99c3369bab30f5e9e214bf4a636fe4595e3aee4b0737341682eeb589668d9de6", size = 10400019, upload-time = "2026-11-29T21:58:28.619Z" },
+    { url = "https://files.pythonhosted.org/packages/9d/4e/22aef213830ad7e8d32f2073e124a69f03d0b1b7dea06d3b7201d45819bd/ladybug-0.23.1-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:2bc6aa92145e3b9fed05bbc2ca2bb904e42782c3c8093aa599cb1470fea46045", size = 10175894, upload-time = "2026-11-29T21:58:30.999Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/b4/2ab80e220634472729469ecd7a11b586928ddd9526198f92a0904bf43103/ladybug-0.23.1-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:d5dfc5eb9f840a6ef2425f78863462285532e0936a1e68ca51e487e7a3c8a0e3", size = 11242799, upload-time = "2026-11-29T21:58:33.539Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/a7/924bf4a30f91e3cb50409679c395f1b9bcc2f1cab087a40fa2a67571385a/ladybug-0.23.1-cp315-cp315-win_amd64.whl", hash = "sha256:86a457b65e33e9babd29a9072550b1909f61dfa9bdb7569d0742e384aa43b159", size = 6008510, upload-time = "2026-11-29T21:58:35.679Z" },
+]
+
+[[package]]
 name = "llvmlite"
 version = "0.47.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1885,13 +1924,13 @@ dependencies = [
     { name = "cryptography" },
     { name = "gitpython" },
     { name = "google-genai" },
+    { name = "ladybug" },
     { name = "markitdown", extra = ["all"] },
     { name = "mcp" },
     { name = "networkx" },
     { name = "openai" },
     { name = "pyarrow" },
     { name = "pyyaml" },
-    { name = "real-ladybug" },
     { name = "starlette" },
     { name = "tree-sitter" },
     { name = "tree-sitter-go" },
@@ -1928,6 +1967,7 @@ requires-dist = [
     { name = "gitpython", specifier = ">=3.1" },
     { name = "google-genai", specifier = ">=1.0" },
     { name = "graspologic", marker = "python_full_version < '3.13' and extra == 'graph-leiden'" },
+    { name = "ladybug", specifier = ">=0.23.1,<0.24" },
     { name = "markitdown", extras = ["all"], specifier = ">=0.1.5" },
     { name = "mcp", specifier = ">=1.0" },
     { name = "networkx", specifier = ">=3.0" },
@@ -1935,7 +1975,6 @@ requires-dist = [
     { name = "optimum", extras = ["onnxruntime"], marker = "extra == 'summarization'", specifier = ">=1.17" },
     { name = "pyarrow", specifier = ">=15.0" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "real-ladybug", specifier = ">=0.13" },
     { name = "starlette", specifier = ">=0.27" },
     { name = "transformers", marker = "extra == 'summarization'", specifier = ">=4.38" },
     { name = "tree-sitter", specifier = ">=0.24,<0.26" },
@@ -2607,35 +2646,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/da/92/1446574745d74df0c92e6aa4a7b0b3130706a4142b2d1a5869f2eaa423c6/pyyaml-6.0.3-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:16249ee61e95f858e83976573de0f5b2893b3677ba71c9dd36b9cf8be9ac6d65", size = 829923, upload-time = "2025-09-25T21:32:54.537Z" },
     { url = "https://files.pythonhosted.org/packages/f0/7a/1c7270340330e575b92f397352af856a8c06f230aa3e76f86b39d01b416a/pyyaml-6.0.3-cp314-cp314t-win_amd64.whl", hash = "sha256:4ad1906908f2f5ae4e5a8ddfce73c320c2a1429ec52eafd27138b7f1cbe341c9", size = 174062, upload-time = "2025-09-25T21:32:55.767Z" },
     { url = "https://files.pythonhosted.org/packages/f1/12/de94a39c2ef588c7e6455cfbe7343d3b2dc9d6b6b2f40c4c6565744c873d/pyyaml-6.0.3-cp314-cp314t-win_arm64.whl", hash = "sha256:ebc55a14a21cb14062aa4162f906cd962b28e2e9ea38f9b4391244cd8de4ae0b", size = 149341, upload-time = "2025-09-25T21:32:56.828Z" },
-]
-
-[[package]]
-name = "real-ladybug"
-version = "0.15.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/2e/e2/a5e836e93707d55801a6ab553801b653723787532dbffa1617be4ae44d0f/real_ladybug-0.15.1.tar.gz", hash = "sha256:8ebe06fe20eb814d160a64c68d50dfc5fef47c4e7db30ede59b6d423cea60b45", size = 10237419, upload-time = "2026-03-02T06:57:10.126Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/76/3b/a814ff11f8f90ba4f4f81f34a9dcef2facd4ed75877b2aade8b2d4f642ed/real_ladybug-0.15.1-cp312-cp312-macosx_13_0_arm64.whl", hash = "sha256:40d91b9879ad7aaf44f4f7db7ea99d9f957242c554f00a669dc692a8a0ed97ee", size = 4011753, upload-time = "2026-03-02T06:56:26.722Z" },
-    { url = "https://files.pythonhosted.org/packages/9d/e8/61048f125adb6a1bc633fd760a4f18bcb94e52ab424f600efbd26e1ca8f9/real_ladybug-0.15.1-cp312-cp312-macosx_13_0_x86_64.whl", hash = "sha256:83b09f0ba630e99d1a281c5a4b1dbe5dcd97221a216bc8ba63db47a2574554c2", size = 4474086, upload-time = "2026-03-02T06:56:28.576Z" },
-    { url = "https://files.pythonhosted.org/packages/d3/36/c80f177b5f27319d02576a30f658522e70cdcd5011ed7ca8fd363004b7e2/real_ladybug-0.15.1-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e53be18dc9a1444ade271197aa16cbb7b25fe84d0f9b86d7d13088318220a9c2", size = 6860076, upload-time = "2026-03-02T06:56:30.654Z" },
-    { url = "https://files.pythonhosted.org/packages/f4/1d/10a71747a19c4624ef1a14ca5e2f63951ad7816e024e1d04d2af3165993e/real_ladybug-0.15.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:df508a28dd453ea22c1576f6b65d6342ebdeef088480c69ebf86187371b6c49c", size = 7763485, upload-time = "2026-03-02T06:56:32.385Z" },
-    { url = "https://files.pythonhosted.org/packages/d2/54/04ed495d7f81e9795ab18c47c4dacc05c52d29e4ffa5deabbf51233fde1e/real_ladybug-0.15.1-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:d886821658c8f6b3cf7d8ca928dd15f2add9ca4002f5223478e4cce2181edd55", size = 8026597, upload-time = "2026-03-02T06:56:34.466Z" },
-    { url = "https://files.pythonhosted.org/packages/7d/6e/8141b27b65ae2dfa7fbbafbfb877f06e911a6a547e84428b5f4cca47f1b7/real_ladybug-0.15.1-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:f540f2e4b5c1cbe9732726b81e70ed3e958e047e40e52461e7fc4349927fd4e3", size = 8775422, upload-time = "2026-03-02T06:56:36.615Z" },
-    { url = "https://files.pythonhosted.org/packages/c3/16/65fcedfa51a40374949f1f6a8b7140a131f28b7c05bf1348a4422695a65a/real_ladybug-0.15.1-cp312-cp312-win_amd64.whl", hash = "sha256:3de5c89507f928814c7c613d283764ddadada0a6c68738f3a113a398aae6f5ca", size = 5074194, upload-time = "2026-03-02T06:56:38.664Z" },
-    { url = "https://files.pythonhosted.org/packages/1c/08/a8bb82b1c922ebe0b0e7caa7d06ab7afb76e05421d43edeb1af5e1d60cdd/real_ladybug-0.15.1-cp313-cp313-macosx_13_0_arm64.whl", hash = "sha256:61cf1a90791464afb25a29782ad840ec0fb6df8cbaa877e0e6f58d7763733c35", size = 4011923, upload-time = "2026-03-02T06:56:40.574Z" },
-    { url = "https://files.pythonhosted.org/packages/02/6b/8d34bca4b5e5b7b106cdf5c36c8605a91b370796ae607127c23048b7a8e8/real_ladybug-0.15.1-cp313-cp313-macosx_13_0_x86_64.whl", hash = "sha256:3c767e0783a1539f3c961618a2b99e7bb64f955f39d1e87a35478d30e7b73cb4", size = 4474228, upload-time = "2026-03-02T06:56:42.237Z" },
-    { url = "https://files.pythonhosted.org/packages/cd/c5/8320806aeb1666c61487ebb608517392978fc0ef7b580210a83f4665f81f/real_ladybug-0.15.1-cp313-cp313-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4c38dd5fd7ae00835725f1244d71f7a333f7b361328842e30702f62181113ff8", size = 6859817, upload-time = "2026-03-02T06:56:44.28Z" },
-    { url = "https://files.pythonhosted.org/packages/d9/d7/7e2270f6c08174a86c65bd4cbdc510c5078e90422f64d33416a1456375ef/real_ladybug-0.15.1-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:404077b4343de502f5c90ff0044b073b3895c314faadb51da0bd5fb278f0c2a0", size = 7763327, upload-time = "2026-03-02T06:56:46.678Z" },
-    { url = "https://files.pythonhosted.org/packages/80/43/1f2547add8354bb96044f5ececcdd4b873ec893cba55c909606f3766f0de/real_ladybug-0.15.1-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:609b92ea9e3028ffd53bf1a03fdd74ff370597a815d53865bf103abb8de883d3", size = 8025752, upload-time = "2026-03-02T06:56:48.961Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/c4/705c6b132b588296e70d64dde5cb81ae392a696a57df67cad59251b69731/real_ladybug-0.15.1-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:11712bbd224f3a2be3d60c06b25c0185c59dcb9d61e4564ede68c61078887578", size = 8774517, upload-time = "2026-03-02T06:56:51.308Z" },
-    { url = "https://files.pythonhosted.org/packages/9f/18/a8fd2c0083e0e368bf2e8593bad66baba9cb5edbf11f913d2af1a863e0ff/real_ladybug-0.15.1-cp313-cp313-win_amd64.whl", hash = "sha256:6b6381daf92ec3208de76c5a8e0798a015a7d0dca8b6913984227e244f8e5ecd", size = 5074088, upload-time = "2026-03-02T06:56:53.795Z" },
-    { url = "https://files.pythonhosted.org/packages/e5/24/f3ef129d46038bc7e5b037e9c7214a35d578c14ca67a3a666db31f2c6b2e/real_ladybug-0.15.1-cp314-cp314-macosx_13_0_arm64.whl", hash = "sha256:3a3a879b7d4b8496cec5b1f5fb5520892ce4ba750ea2a6bbb27aac4e962a7b5d", size = 4012872, upload-time = "2026-03-02T06:56:55.799Z" },
-    { url = "https://files.pythonhosted.org/packages/25/67/49736e439ac497caa2b663faeefa0dfb63087e6c73bff7cc09984e016362/real_ladybug-0.15.1-cp314-cp314-macosx_13_0_x86_64.whl", hash = "sha256:a8406b138fd3c0d679c6be9fb63905e328f6e6b6f184e8f5cda6f95df0ffd212", size = 4474806, upload-time = "2026-03-02T06:56:57.749Z" },
-    { url = "https://files.pythonhosted.org/packages/9b/e7/6bf5c5d2b4b353e5966bdb423cd39222c98528eccba35207ede9c964ebaa/real_ladybug-0.15.1-cp314-cp314-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:dc57bf1e5282c62d562b5f874abfbc51ebece894ef4fc8a49f7db94ad6d2eb5e", size = 6860750, upload-time = "2026-03-02T06:56:59.783Z" },
-    { url = "https://files.pythonhosted.org/packages/ec/62/8dd24e5c379eea4c964218cb4a9c999d38d2cf8e49100e34c1758ca0cd19/real_ladybug-0.15.1-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:771fba05cb7bd25aaceae2724027a30732fbc161f06206dd917d94d5b9204e57", size = 7763154, upload-time = "2026-03-02T06:57:01.595Z" },
-    { url = "https://files.pythonhosted.org/packages/8e/45/7d00e4df0f68928371ded7ee147453c223668cda74ead8b5e7f421902a6b/real_ladybug-0.15.1-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:8c3c58d7713cde00400cb015a89872a5542350ea6759a618fcbfec5e8cf2d7f4", size = 8027516, upload-time = "2026-03-02T06:57:03.717Z" },
-    { url = "https://files.pythonhosted.org/packages/32/03/572e563ff09d5ede760b4443c9cea869ee5d087b57917bc7f2aef81611a5/real_ladybug-0.15.1-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:0f3b0ebac480f3503ae8cf893ac964ef0da6c64b370f9e8ecb1552460486fc6f", size = 8775049, upload-time = "2026-03-02T06:57:05.894Z" },
-    { url = "https://files.pythonhosted.org/packages/50/c5/3f4cc11ca04564b1c0c7d81934be8b216f300abc54cd5c6f9ed512434048/real_ladybug-0.15.1-cp314-cp314-win_amd64.whl", hash = "sha256:25879c1d16520651af85de842e114f09fb8ba43fe042bc3abfe31b57f78f11f1", size = 5229696, upload-time = "2026-03-02T06:57:08.056Z" },
 ]
 
 [[package]]

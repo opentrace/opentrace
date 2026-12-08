@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from opentrace_agent.cli.mcp_server import (  # noqa: E402
     _DOC_EDGES_NOTE,

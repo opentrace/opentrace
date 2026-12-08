@@ -24,7 +24,7 @@ import logging
 from collections import deque
 from typing import Any
 
-import real_ladybug as ladybug
+import ladybug
 
 from opentrace_agent.gen.schema_gen import NODE_TYPE_INDEX_METADATA
 
@@ -44,6 +44,20 @@ class FTSUnavailableError(RuntimeError):
 
 def _ladybug_version() -> str:
     return str(getattr(ladybug, "__version__", "unknown"))
+
+
+_CREATE_FTS_INDEX = "CALL CREATE_FTS_INDEX('Node', 'node_fts', ['search_text'], stemmer := 'porter')"
+
+# Which LadybugDB string hash the FTS index was built with, recorded in the
+# StoreInfo table. LadybugDB 0.21 changed it without changing the on-disk
+# storage version (upstream issue #1092), so an index built by real-ladybug
+# <= 0.15 opens fine but fails on any non-ASCII term: queries error with
+# "stale string primary-key hash index entry", and so do the deletes a
+# re-index runs. The first writable open without this marker rebuilds the
+# index from the stored search_text — no re-index needed. Bump the value if
+# a future engine upgrade needs another rebuild.
+_FTS_GENERATION_KEY = "fts_index_generation"
+_FTS_GENERATION = "lbug-0.21-string-hash"
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +246,9 @@ class GraphStore:
         # _load_extensions; read via fts_available.
         self.fts_error: str | None = None
         self._load_extensions()
-        if not read_only:
+        if read_only:
+            self._warn_if_fts_index_stale()
+        else:
             self._ensure_schema()
 
     # -- schema ----------------------------------------------------------
@@ -288,14 +304,58 @@ class GraphStore:
         except RuntimeError:
             pass  # column already exists
 
-        # FTS index (also not idempotent). Without the extension the CALL
-        # can't bind; it is created on the first writable open that has it.
+        self._conn.execute("CREATE NODE TABLE IF NOT EXISTS StoreInfo(key STRING PRIMARY KEY, value STRING)")
+
+        # FTS index. Without the extension the CALL can't bind; it is created
+        # on the first writable open that has it.
         if not self.fts_available:
             return
+        if self._store_info(_FTS_GENERATION_KEY) == _FTS_GENERATION:
+            try:
+                self._conn.execute(_CREATE_FTS_INDEX)
+            except RuntimeError:
+                pass  # index already exists (CREATE is not idempotent)
+            return
+        # No marker: a fresh DB, or one whose FTS index an older LadybugDB
+        # built. Rebuild it once — see _FTS_GENERATION.
         try:
-            self._conn.execute("CALL CREATE_FTS_INDEX('Node', 'node_fts', ['search_text'], stemmer := 'porter')")
+            self._conn.execute("CALL DROP_FTS_INDEX('Node', 'node_fts')")
+            logger.info(
+                "Rebuilding the full-text index once for LadybugDB %s (it was built by an older release).",
+                _ladybug_version(),
+            )
         except RuntimeError:
-            pass  # index already exists
+            pass  # no index yet — a fresh DB
+        self._conn.execute(_CREATE_FTS_INDEX)
+        self._conn.execute(
+            "MERGE (i:StoreInfo {key: $key}) SET i.value = $value",
+            parameters={"key": _FTS_GENERATION_KEY, "value": _FTS_GENERATION},
+        )
+
+    def _store_info(self, key: str) -> str | None:
+        """Read a ``StoreInfo`` value; None when unset or the table is absent."""
+        try:
+            result = self._conn.execute(
+                "MATCH (i:StoreInfo {key: $key}) RETURN i.value",
+                parameters={"key": key},
+            )
+        except RuntimeError:
+            return None  # table doesn't exist: a DB no writable open has migrated yet
+        return str(result.get_next()[0]) if result.has_next() else None
+
+    def _warn_if_fts_index_stale(self) -> None:
+        """On a read-only open, say so if the FTS index predates the rebuild.
+
+        A read-only handle can't rebuild it; until a writable open (any
+        ``opentraceai index``) does, queries for non-ASCII terms fail.
+        """
+        if self.fts_available and self._store_info(_FTS_GENERATION_KEY) != _FTS_GENERATION:
+            logger.warning(
+                "The full-text index in %s was built by an older LadybugDB release; searches for "
+                "non-ASCII terms will fail until it is rebuilt. Run `opentraceai index` once to "
+                "rebuild it.",
+                self.db_path,
+            )
 
     # -- id mirror ---------------------------------------------------------
 

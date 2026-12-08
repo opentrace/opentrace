@@ -24,7 +24,7 @@ import pytest
 from opentrace_agent.pipeline import PipelineInput, collect_pipeline
 from opentrace_agent.pipeline.adapters import GraphStoreAdapter
 
-pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from opentrace_agent.benchmarks.graph_accuracy import (  # noqa: E402
     BenchmarkReport,
