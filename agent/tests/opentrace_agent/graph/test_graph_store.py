@@ -1154,6 +1154,23 @@ class TestFtsUnavailable:
         assert [h["id"] for h in result["hits"]] == ["n1"]
         assert "Full-text search is unavailable" in result["warning"]
 
+    def test_search_nodes_with_warning_reports_the_fallback(self, degraded_store):
+        degraded_store.add_node("n1", "Function", "parseConfig", {"path": "a.py"})
+        nodes, warning = degraded_store.search_nodes_with_warning("config")
+        assert [n["id"] for n in nodes] == ["n1"]
+        assert "Full-text search is unavailable" in (warning or "")
+
+    def test_rest_search_route_sends_the_warning_as_a_header(self, degraded_store):
+        from starlette.testclient import TestClient
+
+        from opentrace_agent.cli.serve import create_app
+
+        degraded_store.add_node("n1", "Function", "parseConfig", {"path": "a.py"})
+        response = TestClient(create_app(degraded_store)).get("/api/nodes/search", params={"query": "config"})
+        # The body stays the bare list ServerGraphStore expects.
+        assert [n["id"] for n in response.json()] == ["n1"]
+        assert "Full-text search is unavailable" in response.headers["X-OpenTrace-Warning"]
+
     def test_source_search_cli_reports_it(self, tmp_path, no_fts):
         import click
 
@@ -1177,6 +1194,51 @@ class TestFtsUnavailable:
             assert [nid for nid, _ in s._fts_search("config", 10)] == ["n1"]
         finally:
             s.close()
+
+
+class TestFtsQueryFailureIsReported:
+    """Any failed FTS query (not only a missing extension) is reported, never
+    passed off as ranked results."""
+
+    def _break_fts(self, store, monkeypatch):
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("stale string hash")
+
+        monkeypatch.setattr(store, "_fts_search", boom)
+
+    def test_retrieval_search_warns(self, store, monkeypatch):
+        from opentrace_agent.retrieval.search import search
+
+        store.add_node("n1", "Function", "parseConfig", {"path": "a.py"})
+        self._break_fts(store, monkeypatch)
+        result = search(store, "config")
+        assert [h["id"] for h in result["hits"]] == ["n1"]
+        assert "Full-text search failed (stale string hash)" in result["warning"]
+
+    def test_search_nodes_with_warning_warns(self, store, monkeypatch):
+        store.add_node("n1", "Function", "parseConfig", {"path": "a.py"})
+        self._break_fts(store, monkeypatch)
+        nodes, warning = store.search_nodes_with_warning("config")
+        assert [n["id"] for n in nodes] == ["n1"]
+        assert "Full-text search failed (stale string hash)" in (warning or "")
+        # The plain call keeps its old contract: a list, no warning.
+        assert [n["id"] for n in store.search_nodes("config")] == ["n1"]
+
+
+class TestFtsRebuildSurfacesRealDropFailures:
+    def test_unexpected_drop_error_propagates(self, tmp_path, monkeypatch):
+        real_execute = ladybug.Connection.execute
+
+        def execute(self, query, *args, **kwargs):
+            if isinstance(query, str) and "DROP_FTS_INDEX" in query:
+                raise RuntimeError("IO exception: disk full")
+            return real_execute(self, query, *args, **kwargs)
+
+        monkeypatch.setattr(ladybug.Connection, "execute", execute)
+        # Without the narrowing this surfaced later as a misleading
+        # "already exists" from CREATE_FTS_INDEX (or not at all).
+        with pytest.raises(RuntimeError, match="disk full"):
+            GraphStore(str(tmp_path / "testdb"))
 
 
 class TestFtsIndexGeneration:

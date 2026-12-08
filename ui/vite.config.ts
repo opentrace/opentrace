@@ -104,12 +104,17 @@ function crossOriginIsolation(): Plugin {
     const url = req.url?.split('?')[0];
     if (url?.endsWith('.wasm')) {
       // req.url is not normalised, so `/../..` would otherwise escape public/.
+      // Both candidates are checked: on Windows `\` is a separator too, so the
+      // last `/` segment can itself carry `..\` and climb out of wasm/.
       const localPath = join(publicDir, url);
-      const inPublic = localPath.startsWith(publicDir + sep);
       const componentPath = join(componentsWasmDir, url.split('/').pop()!);
-      const filePath =
-        inPublic && existsSync(localPath) ? localPath : componentPath;
-      if (existsSync(filePath)) {
+      const filePath = [
+        [localPath, publicDir],
+        [componentPath, componentsWasmDir],
+      ].find(
+        ([path, root]) => path.startsWith(root + sep) && existsSync(path),
+      )?.[0];
+      if (filePath) {
         res.setHeader('Content-Type', 'application/wasm');
         res.statusCode = 200;
         createReadStream(filePath).pipe(res);

@@ -1194,7 +1194,6 @@ graph-leiden = [
 ]
 summarization = [
     { name = "huggingface-hub" },
-    { name = "numpy" },
     { name = "onnxruntime" },
     { name = "tokenizers" },
 ]
@@ -1224,7 +1223,6 @@ requires-dist = [
     { name = "mcp", specifier = ">=1.30" },
     { name = "networkx", specifier = ">=3.0" },
     { name = "numpy", specifier = ">=2" },
-    { name = "numpy", marker = "extra == 'summarization'", specifier = ">=1.24" },
     { name = "onnxruntime", marker = "extra == 'summarization'", specifier = ">=1.18" },
     { name = "openai", specifier = ">=1.0" },
     { name = "pyarrow", specifier = ">=26.0.1" },

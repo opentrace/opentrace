@@ -136,6 +136,21 @@ class TestLeiden:
     def test_directed_graph_falls_back(self):
         assert _try_leiden(nx.DiGraph([("a", "b"), ("b", "c")]), member_cap=10) is None
 
+    def test_isolated_nodes_get_singleton_clusters(self):
+        g = nx.connected_caveman_graph(3, 5)
+        g.add_nodes_from(["lonely-a", "lonely-b"])
+        partition = _try_leiden(g, member_cap=10)
+        assert set(partition) == set(g.nodes)
+        connected_ids = {partition[n] for n in g.nodes if not str(n).startswith("lonely")}
+        assert partition["lonely-a"] != partition["lonely-b"]
+        assert {partition["lonely-a"], partition["lonely-b"]}.isdisjoint(connected_ids)
+
+    def test_edgeless_graph_falls_back_to_louvain(self):
+        g = nx.Graph()
+        g.add_nodes_from(["a", "b", "c"])
+        assert _try_leiden(g, member_cap=10) is None
+        assert sorted(len(c.members) for c in detect_clusters(g)) == [1, 1, 1]
+
     def test_str_collision_falls_back(self):
         g = nx.Graph([(1, "1"), ("1", 2)])  # 1 and "1" stringify identically
         assert _try_leiden(g, member_cap=10) is None

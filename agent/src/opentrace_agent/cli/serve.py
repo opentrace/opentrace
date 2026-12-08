@@ -296,7 +296,19 @@ def create_app(store: GraphStore | None, *, db_path: Optional[str] = None) -> St
             return _error(400, "Invalid parameter: limit must be an integer")
         node_types_param = request.query_params.get("nodeTypes", "")
         node_types = [t.strip() for t in node_types_param.split(",") if t.strip()] or None
-        return _with_store(lambda cur: JSONResponse(cur.search_nodes(query, node_types=node_types, limit=limit)))
+
+        def _do(cur: GraphStore) -> JSONResponse:
+            nodes, warning = cur.search_nodes_with_warning(query, node_types=node_types, limit=limit)
+            response = JSONResponse(nodes)
+            if warning:
+                # The body stays a bare list (ServerGraphStore reads it as one), so
+                # the degradation travels in a header. Header values are latin-1
+                # and single-line; the message can quote the (non-ASCII) query.
+                safe = " ".join(warning.encode("ascii", "replace").decode("ascii").split())
+                response.headers["X-OpenTrace-Warning"] = safe
+            return response
+
+        return _with_store(_do)
 
     async def list_nodes(request: Request) -> JSONResponse:
         """GET /api/nodes/list?type=&limit=&filters="""

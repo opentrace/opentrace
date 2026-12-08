@@ -90,6 +90,8 @@ POST   /api/vaults/{vault}/demote          # global → local
 DELETE /api/vaults/{vault}?scope=local|global
 ```
 
+When the full-text index can't be used, the search routes fall back to unranked substring matches on node names and say so: `POST /api/retrieval/search` adds a `warning` field to its result, and `GET /api/nodes/search` (whose body is a bare array) sets an `X-OpenTrace-Warning` response header.
+
 `view=project` (default) returns local vaults from cwd plus globals already attached to this project's graph; `view=global` lists every global on the machine with an `attached` flag. The `?scope=` query param disambiguates when a name exists in both scopes — when omitted, the server resolves local-first.
 
 `POST /compile` is **corpus-only**, like every other compile path: it indexes the uploaded documents (labels, doc links, verbatim bodies) and synthesizes nothing. Document bodies come from the source/`load_source` path.

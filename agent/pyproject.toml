@@ -58,7 +58,6 @@ summarization = [
     "onnxruntime>=1.18",
     "tokenizers>=0.15",
     "huggingface-hub>=1.32",
-    "numpy>=1.24",
 ]
 swe-bench = [
     "anthropic>=0.40",

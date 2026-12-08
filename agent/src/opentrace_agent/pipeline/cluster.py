@@ -95,7 +95,9 @@ def _try_leiden(graph, member_cap: int) -> dict[Any, int] | None:
     nothing exceeds the cap. Entries flagged ``is_final_cluster`` are the
     per-node assignment after all of that (clusters that never needed
     splitting only appear at level 0, so reading any single level would drop
-    nodes). Isolated nodes have no edges and so never appear in the result.
+    nodes). Isolated nodes have no edges and so never reach the native call;
+    each is added back as its own singleton cluster, and a graph with no
+    edges at all returns None so the caller falls back to Louvain.
     """
     try:
         import graspologic_native as gn  # type: ignore[import-not-found]
@@ -130,10 +132,20 @@ def _try_leiden(graph, member_cap: int) -> dict[Any, int] | None:
             max_cluster_size=member_cap,
             seed=42,
         )
-        return {originals[entry.node]: entry.cluster for entry in clusters if entry.is_final_cluster}
+        partition = {originals[entry.node]: entry.cluster for entry in clusters if entry.is_final_cluster}
     except Exception as exc:  # noqa: BLE001
         logger.info("Leiden failed (%s); falling back to Louvain", exc)
         return None
+    if not partition:
+        return None  # nothing to partition (e.g. every node isolated): let Louvain handle it
+    # Isolated nodes never reach the native call; give each its own cluster, as
+    # Louvain does, so the partition covers the whole graph.
+    next_id = max(partition.values()) + 1
+    for node in graph.nodes:
+        if node not in partition:
+            partition[node] = next_id
+            next_id += 1
+    return partition
 
 
 def _louvain(graph) -> dict[Any, int]:

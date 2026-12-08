@@ -72,8 +72,9 @@ def search(
     except FTSUnavailableError as exc:
         fts = []
         warning = f"{exc} Results are substring matches on node names, unranked."
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — degrade, but say so
         fts = []
+        warning = f"Full-text search failed ({exc}). Results are substring matches on node names, unranked."
 
     if not fts:
         # Fall back to the existing substring path so the caller still gets

@@ -313,8 +313,10 @@ class GraphStore:
         if self._store_info(_FTS_GENERATION_KEY) == _FTS_GENERATION:
             try:
                 self._conn.execute(_CREATE_FTS_INDEX)
-            except RuntimeError:
-                pass  # index already exists (CREATE is not idempotent)
+            except RuntimeError as exc:
+                # CREATE is not idempotent; only "already exists" is expected here.
+                if "already exists" not in str(exc):
+                    raise
             return
         # No marker: a fresh DB, or one whose FTS index an older LadybugDB
         # built. Rebuild it once — see _FTS_GENERATION.
@@ -324,8 +326,12 @@ class GraphStore:
                 "Rebuilding the full-text index once for LadybugDB %s (it was built by an older release).",
                 _ladybug_version(),
             )
-        except RuntimeError:
-            pass  # no index yet — a fresh DB
+        except RuntimeError as exc:
+            # A fresh DB has no index yet ("Table Node doesn't have an index with
+            # name node_fts"). Anything else is a real failure: surface it here
+            # rather than as a misleading "already exists" from the CREATE below.
+            if "doesn't have an index" not in str(exc):
+                raise
         self._conn.execute(_CREATE_FTS_INDEX)
         self._conn.execute(
             "MERGE (i:StoreInfo {key: $key}) SET i.value = $value",
@@ -936,10 +942,23 @@ class GraphStore:
     ) -> list[dict[str, Any]]:
         """Search nodes by name (case-insensitive substring), with optional FTS.
 
-        Tries FTS first, falls back to CONTAINS on name.
+        Tries FTS first, falls back to CONTAINS on name. Callers that must tell
+        ranked results from the unranked fallback use
+        :meth:`search_nodes_with_warning`.
         """
+        return self.search_nodes_with_warning(query, node_types=node_types, limit=limit)[0]
+
+    def search_nodes_with_warning(
+        self,
+        query: str,
+        node_types: list[str] | None = None,
+        limit: int = 50,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """:meth:`search_nodes`, plus a warning when FTS failed and the results
+        are the unranked substring fallback (None when FTS ran)."""
         from opentrace_agent.store.constants import INTERNAL_NODE_TYPES
 
+        warning: str | None = None
         # Try FTS first
         try:
             fts_results = self._fts_search(query, limit * 2)
@@ -957,9 +976,13 @@ class GraphStore:
                     nodes.append(n)
                     if len(nodes) >= limit:
                         break
-                return nodes
-        except Exception:
-            logger.debug("FTS search failed, using substring fallback", exc_info=True)
+                return nodes, None
+        except FTSUnavailableError as exc:
+            # Already logged once when the extension failed to load.
+            warning = f"{exc} Results are substring matches on node names, unranked."
+        except Exception as exc:  # noqa: BLE001 — degrade, but say so
+            logger.warning("Full-text search failed (%s); using substring fallback", exc)
+            warning = f"Full-text search failed ({exc}). Results are substring matches on node names, unranked."
 
         # Substring fallback
         q = query.lower()
@@ -975,7 +998,7 @@ class GraphStore:
             if type_set and n["type"] not in type_set:
                 continue
             nodes.append(n)
-        return nodes
+        return nodes, warning
 
     def search_graph(
         self,
