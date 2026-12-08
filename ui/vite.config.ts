@@ -26,7 +26,7 @@ import {
   mkdirSync,
 } from 'fs';
 import { execSync } from 'child_process';
-import { resolve, join } from 'path';
+import { resolve, join, sep } from 'path';
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
 
@@ -103,9 +103,12 @@ function crossOriginIsolation(): Plugin {
     // (canonical location for tree-sitter grammars).
     const url = req.url?.split('?')[0];
     if (url?.endsWith('.wasm')) {
+      // req.url is not normalised, so `/../..` would otherwise escape public/.
       const localPath = join(publicDir, url);
+      const inPublic = localPath.startsWith(publicDir + sep);
       const componentPath = join(componentsWasmDir, url.split('/').pop()!);
-      const filePath = existsSync(localPath) ? localPath : componentPath;
+      const filePath =
+        inPublic && existsSync(localPath) ? localPath : componentPath;
       if (existsSync(filePath)) {
         res.setHeader('Content-Type', 'application/wasm');
         res.statusCode = 200;
