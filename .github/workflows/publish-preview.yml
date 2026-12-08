@@ -21,6 +21,12 @@ name: Publish Preview Release
 #     a fork can edit the build workflow file in their PR to remove it.
 #   - The version string is read from the artifact but must end with the
 #     trusted `.dev{PR_NUM}{BUILD_RUN_NUM}` suffix to prevent version squatting.
+#   - The label alone is not enough: it survives new pushes, so a fork author
+#     could push unreviewed commits after a maintainer labels the PR. The
+#     built SHA (workflow_run.head_sha, the PR head commit) must also carry the
+#     `preview-pypi/approved` commit status that preview-pypi-approval.yml
+#     records at the SHA the label was applied at. Fork PRs can't write
+#     statuses to this repo.
 
 on:
   workflow_run:
@@ -38,6 +44,7 @@ jobs:
       id-token: write
       pull-requests: write
       actions: read
+      statuses: read
     environment:
       name: pypi
       url: https://pypi.org/project/opentraceai/
@@ -87,8 +94,38 @@ jobs:
               return;
             }
 
+            // Require the approval recorded at label time for this exact SHA.
+            // The approval job and the build start from the same `labeled`
+            // event, so poll briefly before refusing.
+            const approvalContext = 'preview-pypi/approved';
+            let approval;
+            for (let attempt = 1; attempt <= 9; attempt++) {
+              const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: headSha,
+                per_page: 100,
+              });
+              // Newest first; only trust statuses written by this repo's Actions token.
+              approval = statuses.find(s =>
+                s.context === approvalContext &&
+                s.state === 'success' &&
+                s.creator?.login === 'github-actions[bot]'
+              );
+              if (approval) break;
+              if (attempt < 9) await new Promise(r => setTimeout(r, 10000));
+            }
+            if (!approval) {
+              core.setFailed(
+                `Build SHA ${headSha} has no '${approvalContext}' status. The ` +
+                `'preview-pypi' label on PR #${pr.number} was applied at a different ` +
+                `commit; a maintainer must review the new commits and re-apply it.`
+              );
+              return;
+            }
+
             core.setOutput('pr_number', pr.number);
-            core.info(`Verified PR #${pr.number} (${headRef}, build SHA ${headSha}) has 'preview-pypi' label`);
+            core.info(`Verified PR #${pr.number} (${headRef}) has 'preview-pypi' and build SHA ${headSha} is approved: ${approval.description}`);
 
       - name: Download build artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1

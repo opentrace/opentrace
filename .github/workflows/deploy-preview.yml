@@ -8,7 +8,22 @@ jobs:
   trigger-deploy:
     name: Deploy Preview
     runs-on: ubuntu-latest
-    if: contains(github.event.pull_request.labels.*.name, 'preview-deploy')
+    # The label must not outlive new pushes from forks: this job hands the PR's
+    # code to opentrace-deployment, which builds it with deployment secrets.
+    #   - `labeled`: only when the label being applied is `preview-deploy`, so
+    #     adding an unrelated label doesn't redeploy the current head.
+    #   - `synchronize`: only for same-repo PRs (pushers have write access).
+    #     Fork PRs need a maintainer to review the new commits and remove and
+    #     re-apply the label (which also tears down and recreates the preview).
+    # The label is deliberately not stripped here: removing it with
+    # GITHUB_TOKEN wouldn't trigger cleanup-preview.yml, and the `closed`
+    # cleanup only fires while the label is present, so the preview would leak.
+    if: >
+      (github.event.action == 'labeled' && github.event.label.name == 'preview-deploy') ||
+      (github.event.action == 'synchronize' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'preview-deploy'))
+    permissions: {}
     steps:
       - name: Trigger preview deployment
         run: |
@@ -17,10 +32,14 @@ jobs:
             -f "client_payload[branch]=$PR_HEAD_REF" \
             -f "client_payload[clone_url]=$PR_CLONE_URL" \
             -f "client_payload[pr_number]=$PR_NUMBER" \
+            -f "client_payload[sha]=$PR_HEAD_SHA" \
             -f "client_payload[trigger_run_id]=$TRIGGER_RUN_ID"
         env:
           GH_TOKEN: ${{ secrets.PAT_GITHUB_TOKEN }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          # The deployment repo currently fetches the branch tip, which can move
+          # after this check. `sha` lets it pin to the approved commit instead.
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_CLONE_URL: ${{ github.event.pull_request.head.repo.clone_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           TRIGGER_RUN_ID: ${{ github.run_id }}
