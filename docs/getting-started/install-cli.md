@@ -64,7 +64,7 @@ walked, so those files are never ingested.
 
 | Extra | What it pulls in | Required for |
 |---|---|---|
-| `graph-leiden` | `graspologic` (Python < 3.13) | The Leiden community detection algorithm. Without it, `opentraceai cluster` falls back to Louvain — slightly different output, not broken |
+| `graph-leiden` | `graspologic-native` | The Leiden community detection algorithm. Without it, `opentraceai cluster` falls back to Louvain — slightly different output, not broken |
 | `summarization` | `optimum[onnxruntime]`, `transformers` | Local code summarization via `opentraceai augment` |
 
 === "uv tool"

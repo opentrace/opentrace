@@ -24,6 +24,7 @@ ladybug = pytest.importorskip("real_ladybug")
 from opentrace_agent.pipeline.cluster import (  # noqa: E402
     Cluster,
     _cohesion,
+    _try_leiden,
     build_graph_from_store,
     detect_clusters,
     run_clustering,
@@ -105,6 +106,39 @@ class TestCohesion:
         g = nx.Graph()
         g.add_node("x")
         assert _cohesion(g, ["x"]) == 0.0
+
+
+class TestLeiden:
+    """The graspologic-native path (only runs with the ``graph-leiden`` extra)."""
+
+    @pytest.fixture(autouse=True)
+    def _needs_native(self):
+        pytest.importorskip("graspologic_native")
+
+    def test_partition_covers_connected_nodes_and_keeps_node_objects(self):
+        g = nx.karate_club_graph()  # int node ids — must come back as ints
+        partition = _try_leiden(g, member_cap=10)
+        assert partition is not None
+        assert set(partition) == set(g.nodes)
+
+    def test_member_cap_is_enforced(self):
+        g = nx.karate_club_graph()
+        partition = _try_leiden(g, member_cap=10)
+        sizes: dict[int, int] = {}
+        for cid in partition.values():
+            sizes[cid] = sizes.get(cid, 0) + 1
+        assert max(sizes.values()) <= 10
+
+    def test_deterministic(self):
+        g = nx.connected_caveman_graph(6, 7)
+        assert _try_leiden(g, member_cap=10) == _try_leiden(g, member_cap=10)
+
+    def test_directed_graph_falls_back(self):
+        assert _try_leiden(nx.DiGraph([("a", "b"), ("b", "c")]), member_cap=10) is None
+
+    def test_str_collision_falls_back(self):
+        g = nx.Graph([(1, "1"), ("1", 2)])  # 1 and "1" stringify identically
+        assert _try_leiden(g, member_cap=10) is None
 
 
 # ---------------------------------------------------------------------------
