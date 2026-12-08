@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import pytest
 
-ladybug = pytest.importorskip("real_ladybug")
+ladybug = pytest.importorskip("ladybug")
 
 from opentrace_agent.retrieval import (  # noqa: E402
     count_by,

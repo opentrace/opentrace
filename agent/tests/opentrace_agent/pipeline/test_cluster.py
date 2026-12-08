@@ -19,7 +19,7 @@ from __future__ import annotations
 import pytest
 
 nx = pytest.importorskip("networkx")
-ladybug = pytest.importorskip("real_ladybug")
+ladybug = pytest.importorskip("ladybug")
 
 from opentrace_agent.pipeline.cluster import (  # noqa: E402
     Cluster,

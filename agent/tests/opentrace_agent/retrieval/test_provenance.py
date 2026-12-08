@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-ladybug = pytest.importorskip("real_ladybug")
+ladybug = pytest.importorskip("ladybug")
 
 from opentrace_agent.retrieval import provenance  # noqa: E402
 from opentrace_agent.store import GraphStore  # noqa: E402

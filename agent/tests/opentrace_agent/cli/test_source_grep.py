@@ -30,7 +30,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-real_ladybug = pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from opentrace_agent.cli.main import app  # noqa: E402
 from opentrace_agent.cli.source_grep import (  # noqa: E402

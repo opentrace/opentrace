@@ -27,7 +27,7 @@ dependencies = [
     "tree-sitter-go",
     "click>=8.0",
     "mcp>=1.30",
-    "real-ladybug>=0.13",
+    "ladybug>=0.23.1,<0.24",
     "starlette>=1.3.1",
     "uvicorn>=0.24",
     "pyarrow>=26.0.1",

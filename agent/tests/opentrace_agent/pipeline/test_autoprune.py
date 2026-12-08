@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from opentrace_agent.pipeline.autoprune import (  # noqa: E402
     autoprune_after_index,

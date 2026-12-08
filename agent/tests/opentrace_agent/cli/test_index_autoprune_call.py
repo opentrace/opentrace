@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from opentrace_agent.cli.main import _run_autoprune_after_index  # noqa: E402
 from opentrace_agent.pipeline.autoprune import compute_walked_shas  # noqa: E402

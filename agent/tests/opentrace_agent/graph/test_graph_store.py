@@ -274,10 +274,10 @@ class TestRowToNode:
 
 
 # ---------------------------------------------------------------------------
-# GraphStore integration tests (require real_ladybug)
+# GraphStore integration tests (require ladybug)
 # ---------------------------------------------------------------------------
 
-ladybug = pytest.importorskip("real_ladybug")
+ladybug = pytest.importorskip("ladybug")
 
 from opentrace_agent.store import GraphStore  # noqa: E402
 
@@ -1094,6 +1094,154 @@ class TestFtsSearchOrdering:
         assert scores == sorted(scores, reverse=True), f"not best-first: {results}"
         # And the consequence that actually bit: the doc survives a limit of 3.
         assert "doc-browser-reqs" in [nid for nid, _ in results[:3]]
+
+
+class TestFtsUnavailable:
+    """A failed FTS install degrades search loudly, never silently.
+
+    The extension host keeps only recent LadybugDB releases, so a fresh
+    install of an older pinned release gets a 404 from ``INSTALL FTS``. That
+    used to be swallowed: every ranked search quietly turned into a substring
+    match on names (or an empty result), with nothing saying why.
+    """
+
+    @pytest.fixture()
+    def no_fts(self, monkeypatch):
+        real_execute = ladybug.Connection.execute
+
+        def execute(self, query, *args, **kwargs):
+            if isinstance(query, str) and query.strip().upper() in ("INSTALL FTS", "LOAD EXTENSION FTS"):
+                raise RuntimeError("IO exception: HTTP Returns: 404, Failed to download extension")
+            return real_execute(self, query, *args, **kwargs)
+
+        monkeypatch.setattr(ladybug.Connection, "execute", execute)
+
+    @pytest.fixture()
+    def degraded_store(self, tmp_path, no_fts):
+        s = GraphStore(str(tmp_path / "testdb"))
+        yield s
+        s.close()
+
+    def test_failure_is_recorded_and_warned(self, tmp_path, no_fts, caplog):
+        with caplog.at_level("WARNING", logger="opentrace_agent.store.graph_store"):
+            s = GraphStore(str(tmp_path / "testdb"))
+        try:
+            assert s.fts_available is False
+            assert "404" in (s.fts_error or "")
+            assert any("Full-text search is unavailable" in r.getMessage() for r in caplog.records)
+        finally:
+            s.close()
+
+    def test_store_still_opens_and_writes(self, degraded_store):
+        degraded_store.add_node("n1", "Function", "parseConfig", {"path": "a.py"})
+        assert degraded_store.get_node("n1") is not None
+
+    def test_ranked_search_raises_a_clear_error(self, degraded_store):
+        from opentrace_agent.store import FTSUnavailableError
+
+        with pytest.raises(FTSUnavailableError, match="FTS extension could not be installed"):
+            degraded_store._fts_search("config", 10)
+
+    def test_search_nodes_falls_back_to_substring(self, degraded_store):
+        degraded_store.add_node("n1", "Function", "parseConfig", {"path": "a.py"})
+        assert [n["id"] for n in degraded_store.search_nodes("config")] == ["n1"]
+
+    def test_retrieval_search_says_it_degraded(self, degraded_store):
+        from opentrace_agent.retrieval.search import search
+
+        degraded_store.add_node("n1", "Function", "parseConfig", {"path": "a.py"})
+        result = search(degraded_store, "config")
+        assert [h["id"] for h in result["hits"]] == ["n1"]
+        assert "Full-text search is unavailable" in result["warning"]
+
+    def test_source_search_cli_reports_it(self, tmp_path, no_fts):
+        import click
+
+        from opentrace_agent.cli.source_search import run_source_search
+
+        db_path = str(tmp_path / "testdb")
+        GraphStore(db_path).close()
+        with pytest.raises(click.ClickException, match="Full-text search is unavailable"):
+            run_source_search("config", db_path)
+
+    def test_fts_index_created_once_the_extension_is_available(self, tmp_path, no_fts, monkeypatch):
+        """A DB first opened without FTS gets its index on a later open that has it."""
+        db_path = str(tmp_path / "testdb")
+        s = GraphStore(db_path)
+        s.add_node("n1", "Function", "load_config", {"summary": "reads the config file"})
+        s.close()
+        monkeypatch.undo()
+        s = GraphStore(db_path)
+        try:
+            assert s.fts_available
+            assert [nid for nid, _ in s._fts_search("config", 10)] == ["n1"]
+        finally:
+            s.close()
+
+
+class TestFtsIndexGeneration:
+    """An FTS index built by an older LadybugDB is rebuilt once, in place.
+
+    LadybugDB 0.21 changed its string hash without changing the storage
+    version, so an index built by real-ladybug <= 0.15 fails on non-ASCII
+    terms (and on the deletes a re-index runs) — upstream issue #1092. A DB
+    without the StoreInfo marker is treated as one of those.
+    """
+
+    def _drop_marker(self, db_path: str) -> None:
+        s = GraphStore(db_path)
+        s._conn.execute("MATCH (i:StoreInfo) DELETE i")
+        s.close()
+
+    def test_fresh_db_is_marked(self, store):
+        from opentrace_agent.store.graph_store import _FTS_GENERATION, _FTS_GENERATION_KEY
+
+        assert store._store_info(_FTS_GENERATION_KEY) == _FTS_GENERATION
+
+    def test_unmarked_db_is_rebuilt_and_keeps_its_data(self, tmp_path, caplog):
+        from opentrace_agent.store.graph_store import _FTS_GENERATION, _FTS_GENERATION_KEY
+
+        db_path = str(tmp_path / "testdb")
+        s = GraphStore(db_path)
+        s.add_node("doc", "File", "café→naïve.md", {"summary": "Zürich notes"})
+        s.close()
+        self._drop_marker(db_path)
+
+        with caplog.at_level("INFO", logger="opentrace_agent.store.graph_store"):
+            s = GraphStore(db_path)
+        try:
+            assert any("Rebuilding the full-text index" in r.getMessage() for r in caplog.records)
+            assert s._store_info(_FTS_GENERATION_KEY) == _FTS_GENERATION
+            assert [nid for nid, _ in s._fts_search("zürich", 10)] == ["doc"]
+            s.add_node("doc", "File", "café→naïve.md", {"summary": "Zürich notes, v2"})
+            assert s.get_stats()["total_nodes"] == 1
+        finally:
+            s.close()
+
+    def test_marked_db_is_not_rebuilt(self, tmp_path, caplog):
+        db_path = str(tmp_path / "testdb")
+        GraphStore(db_path).close()
+        with caplog.at_level("INFO", logger="opentrace_agent.store.graph_store"):
+            GraphStore(db_path).close()
+        assert not any("Rebuilding" in r.getMessage() for r in caplog.records)
+
+    def test_read_only_open_of_unmarked_db_warns(self, tmp_path, caplog):
+        db_path = str(tmp_path / "testdb")
+        GraphStore(db_path).close()
+        self._drop_marker(db_path)
+        with caplog.at_level("WARNING", logger="opentrace_agent.store.graph_store"):
+            GraphStore(db_path, read_only=True).close()
+        assert any("built by an older LadybugDB" in r.getMessage() for r in caplog.records)
+
+    def test_read_only_open_without_storeinfo_table_warns(self, tmp_path, caplog):
+        """A DB no writable open has touched since the upgrade has no StoreInfo table."""
+        db_path = str(tmp_path / "testdb")
+        s = GraphStore(db_path)
+        s._conn.execute("DROP TABLE StoreInfo")
+        s.close()
+        with caplog.at_level("WARNING", logger="opentrace_agent.store.graph_store"):
+            GraphStore(db_path, read_only=True).close()
+        assert any("built by an older LadybugDB" in r.getMessage() for r in caplog.records)
 
 
 class TestVaultMembership:

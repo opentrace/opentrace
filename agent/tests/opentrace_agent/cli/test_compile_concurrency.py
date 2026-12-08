@@ -26,7 +26,7 @@ import threading
 
 import pytest
 
-real_ladybug = pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 pytestmark = pytest.mark.anyio
 

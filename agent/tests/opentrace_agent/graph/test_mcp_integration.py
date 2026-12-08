@@ -29,8 +29,8 @@ import pytest
 from opentrace_agent.pipeline import PipelineInput, collect_pipeline
 from opentrace_agent.pipeline.adapters import GraphStoreAdapter
 
-# Skip if real_ladybug is not installed
-pytest.importorskip("real_ladybug")
+# Skip if ladybug is not installed
+pytest.importorskip("ladybug")
 
 from opentrace_agent.cli.mcp_server import create_mcp_server  # noqa: E402
 from opentrace_agent.store import GraphStore  # noqa: E402
