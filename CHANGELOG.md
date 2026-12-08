@@ -2,6 +2,48 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.0] - 2026-12-08
+
+### Bug Fixes
+
+- **ui:** Surface embedder init failures in EmbedStage (#373) ([#373](https://github.com/opentrace/opentrace/pull/373))
+- **ui:** Remove Linux from suggested repos in AddRepoModal (#393) ([#393](https://github.com/opentrace/opentrace/pull/393))
+- **chat:** Avoid truncating streamed response in finally block (#343) ([#343](https://github.com/opentrace/opentrace/pull/343))
+- **ui:** Add vite-plugin-wasm to lib worker build (#400) ([#400](https://github.com/opentrace/opentrace/pull/400))
+- **ui:** Run LadybugDB engine on main thread to avoid nested worker timeout (#401) ([#401](https://github.com/opentrace/opentrace/pull/401))
+- **ui:** Drop wayfinder label when its community is hidden (#405) ([#405](https://github.com/opentrace/opentrace/pull/405))
+- **ui:** Fix/physics advanced body spacing (#409) ([#409](https://github.com/opentrace/opentrace/pull/409))
+- **ui:** Rework highlighted-edge rendering and tidy graph controls (#416) ([#416](https://github.com/opentrace/opentrace/pull/416))
+- **ui:** Graph edge coverage and viewer interaction fixes (#417) ([#417](https://github.com/opentrace/opentrace/pull/417))
+- **ci:** Move untrusted workflow inputs into env to block template injection (#424) ([#424](https://github.com/opentrace/opentrace/pull/424))
+- Upgrade vulnerable dependencies across agent, ui and opencode (#426) ([#426](https://github.com/opentrace/opentrace/pull/426))
+- **ci:** Bind preview labels to the reviewed commit (#427) ([#427](https://github.com/opentrace/opentrace/pull/427))
+- **ci:** Bump pypi publish action so Metadata 2.5 wheels upload (#428) ([#428](https://github.com/opentrace/opentrace/pull/428))
+
+### Documentation
+
+- **agent:** Note the OpenSSL 3 requirement in the PyPI readme (#429) ([#429](https://github.com/opentrace/opentrace/pull/429))
+
+### Features
+
+- **ui:** Add projectKey prop to ChatPanel for conversation scoping (#378) ([#378](https://github.com/opentrace/opentrace/pull/378))
+- **ui:** Move store + embedder off main thread, refresh graph defaults (#399) ([#399](https://github.com/opentrace/opentrace/pull/399))
+- **ui:** Add graph.css export for graph components only (#402) ([#402](https://github.com/opentrace/opentrace/pull/402))
+- **export:** Expose graph setting defaults (#404) ([#404](https://github.com/opentrace/opentrace/pull/404))
+- **ui:** Add detail-panels.css export for standalone detail panels (#406) ([#406](https://github.com/opentrace/opentrace/pull/406))
+- **ui:** Three.js graph renderer — 3D layouts, view presets, ambient motion (#403) ([#403](https://github.com/opentrace/opentrace/pull/403))
+- Graph OSS fixes, result-identical perf, and brand theming (#410) ([#410](https://github.com/opentrace/opentrace/pull/410))
+- **wiki:** Document index — ingest a folder of docs and retrieve it without file access (#419) ([#419](https://github.com/opentrace/opentrace/pull/419))
+
+### Refactoring
+
+- **graph:** Store communities as node metadata, not graph data (#418) ([#418](https://github.com/opentrace/opentrace/pull/418))
+- **agent:** Rename communities to clusters (#421) ([#421](https://github.com/opentrace/opentrace/pull/421))
+## [opencode-plugin-v0.1.1] - 2026-05-01
+
+### Bug Fixes
+
+- **plugins/opencode:** Surface install guidance when cached CLI vanishes (#386) ([#386](https://github.com/opentrace/opentrace/pull/386))
 ## [0.4.0] - 2026-05-01
 
 ### Bug Fixes
