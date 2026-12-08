@@ -50,9 +50,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Flan-T5 runs on ONNX Runtime directly (see summarizer/flan_t5.py for why
+# not Optimum) — no torch/transformers.
 summarization = [
-    "optimum[onnxruntime]>=1.17",
-    "transformers>=4.38",
+    "onnxruntime>=1.18",
+    "tokenizers>=0.15",
+    "huggingface-hub>=1.32",
+    "numpy>=1.24",
 ]
 swe-bench = [
     "anthropic>=0.40",
