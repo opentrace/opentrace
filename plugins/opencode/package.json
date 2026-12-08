@@ -28,8 +28,8 @@
     "directory": "plugins/opencode"
   },
   "dependencies": {
-    "@opencode-ai/plugin": "^1.4.3",
-    "zod": "^3.23.0"
+    "@opencode-ai/plugin": "^1.19.6",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/bun": "latest",
@@ -45,5 +45,10 @@
     "code-intelligence",
     "knowledge-graph",
     "ai-coding"
-  ]
+  ],
+  "overrides": {
+    "zod": "^4.6.6",
+    "cross-spawn": "^7.1.1",
+    "toml": "^5.0.1"
+  }
 }
