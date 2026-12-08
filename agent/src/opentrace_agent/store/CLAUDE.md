@@ -18,6 +18,7 @@ ignores those typed tables and creates its own simpler schema:
 ```
 Node(id PK, type, name, properties, search_text)
 RELATES(FROM Node TO Node, id, type, properties)
+StoreInfo(key PK, value)   — store bookkeeping, e.g. the FTS index generation
 ```
 
 Both stores accept the same logical node types and relationship types;
@@ -124,6 +125,24 @@ of a weaker one that merely arrived first. **Don't remove the sort.** A
 strong hit can otherwise come back last, behind far weaker ones, which makes
 well-labelled nodes effectively undiscoverable at any sane limit.
 
+**The FTS extension is downloaded, not bundled.** `INSTALL FTS` fetches it
+from extension.ladybugdb.com into `~/.lbdb/extension/<version>/`, and that host
+keeps only the ~5 most recent LadybugDB releases (upstream issue #1706). A
+pinned release that falls out of the window loses FTS on every fresh install —
+dev machines keep working off their cache, so run the suite with an empty
+`HOME` to see it. `_load_extensions` tries `LOAD` first (offline once cached),
+and on failure logs a warning and sets `fts_error`; `_fts_search` then raises
+`FTSUnavailableError` and callers fall back or report it. **Keep `ladybug`
+within the served window**, and never swallow that failure silently again.
+
+**FTS index generation.** LadybugDB 0.21 changed its string hash without
+bumping the storage version (upstream #1092): an FTS index built by an older
+release fails on non-ASCII terms, in queries and in the deletes a re-index
+runs. `_ensure_schema` rebuilds the index once (DROP + CREATE from the stored
+`search_text`) when the `StoreInfo` `fts_index_generation` marker is missing,
+then writes the marker. Read-only opens can't rebuild; they warn instead. Bump
+`_FTS_GENERATION` if a future engine upgrade needs another rebuild.
+
 ## Traverse extensions (OT-1732 Phase 3)
 
 `traverse(node_id, direction, max_depth, ...)` accepts:
@@ -152,4 +171,5 @@ uses it for the vault-scoped `top_concepts`.
 - **No transaction support.** Concurrent writers can corrupt the graph. Today the pipeline writes single-threaded; if you parallelize saving, add a write lock or batch externally.
 - **MAP literal parsing is brittle.** When property unmarshalling fails the read returns the raw string — callers that assume `dict` will hit `AttributeError`. Add an explicit `isinstance` check at API boundaries.
 - **Hardcoded labels = silent breakage.** Renaming a node type in `constants.py` without sweeping `graph_store.py` produces queries that return zero rows — no error, no warning. Grep all string occurrences when renaming.
-- **Schema is not migrated.** There's no migration system; an existing `index.db` with an old schema will fail in subtle ways against newer code. Re-index from scratch when the schema changes.
+- **Schema is not migrated.** There's no migration system beyond the one-shot FTS rebuild above; an existing `index.db` with an old schema will fail in subtle ways against newer code. Re-index from scratch when the schema changes.
+- **Engine upgrades are one-way.** A newer LadybugDB opens an older file and rewrites its storage version on the first writable open; the older engine then refuses it ("different version"). Downgrading `ladybug` means re-indexing.

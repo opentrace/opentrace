@@ -8,8 +8,8 @@ allowed-tools: Bash
 
 Runs `opentraceai cluster`. Stamps each node's `cluster` property, so it adds
 no nodes or edges and the graph's counts are unchanged. Idempotent — every
-assignment is rewritten on each run. Leiden via graspologic with a deterministic
-Louvain fallback on Python ≥3.13.
+assignment is rewritten on each run. Leiden via graspologic-native (the `graph-leiden`
+extra), with a deterministic Louvain fallback when it isn't installed.
 
 ## Arguments
 $ARGUMENTS

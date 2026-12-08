@@ -46,7 +46,7 @@ def _extraction(title: str) -> tuple[str, dict]:
 
 
 def test_first_compile_with_graph_store_mirrors_into_graph(tmp_path, fake_llm):
-    pytest.importorskip("real_ladybug")
+    pytest.importorskip("ladybug")
     from opentrace_agent.store import GraphStore
     from opentrace_agent.wiki.ingest.graph_writer import (
         NODE_TYPE_KNOWLEDGE_DOC,
@@ -151,7 +151,7 @@ def test_compile_writes_no_entity_nodes(tmp_path, fake_llm):
     labelled KnowledgeDoc and nothing else. Regression guard for the entity
     layer removed 2026-08-04: even if a model volunteers `entities`/`edges`
     off-schema, no Idea/Person/... node may appear in the graph."""
-    pytest.importorskip("real_ladybug")
+    pytest.importorskip("ladybug")
     from opentrace_agent.store import GraphStore
     from opentrace_agent.wiki.ingest.graph_writer import corpus_doc_node_id
 
@@ -183,7 +183,7 @@ def test_compile_writes_no_entity_nodes(tmp_path, fake_llm):
 
 
 def test_source_status_persisted_and_mirrored(tmp_path, fake_llm):
-    pytest.importorskip("real_ladybug")
+    pytest.importorskip("ladybug")
     from opentrace_agent.store import GraphStore
     from opentrace_agent.wiki.ingest.graph_writer import corpus_doc_node_id
 

@@ -20,8 +20,8 @@ import pytest
 
 from opentrace_agent.pipeline.types import GraphNode, GraphRelationship
 
-# Skip entire module if real_ladybug (LadybugDB) is not installed
-ladybug = pytest.importorskip("real_ladybug")
+# Skip entire module if ladybug (LadybugDB) is not installed
+ladybug = pytest.importorskip("ladybug")
 
 GraphStoreAdapter = pytest.importorskip("opentrace_agent.pipeline.adapters").GraphStoreAdapter
 GraphStore = pytest.importorskip("opentrace_agent.store").GraphStore

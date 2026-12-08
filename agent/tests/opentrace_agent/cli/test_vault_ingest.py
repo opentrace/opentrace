@@ -29,7 +29,7 @@ from typing import Any
 
 import pytest
 
-pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from click.testing import CliRunner  # noqa: E402
 

@@ -14,9 +14,9 @@
 
 """Clustering over the OpenTrace graph.
 
-Leiden via graspologic is preferred; falls back to Louvain via networkx when
-graspologic isn't available (e.g. Python ≥3.13 where graspologic doesn't
-build). Both are community-detection algorithms in the graph-theory sense;
+Leiden via graspologic-native is preferred; falls back to Louvain via networkx
+when it isn't installed (it ships in the optional ``graph-leiden`` extra).
+Both are community-detection algorithms in the graph-theory sense;
 their output — a partition of node IDs — is what OpenTrace calls *clusters*.
 (The UI's unrelated viewer-local "communities" feature is a different thing;
 see ``ui/CLAUDE.md``.)
@@ -79,26 +79,73 @@ def _import_networkx():
 
 
 def _try_leiden(graph, member_cap: int) -> dict[Any, int] | None:
-    """Run Leiden via graspologic. Returns None if unavailable.
+    """Run hierarchical Leiden via graspologic-native. Returns None if unavailable.
 
-    ``member_cap`` is handed to graspologic as ``max_cluster_size``: any
-    cluster whose membership exceeds it gets its own induced subnetwork,
-    is re-partitioned, and the result is folded back into the overall map —
-    recursively, until nothing exceeds the cap. ``final_level_hierarchical_clustering``
-    is the per-node assignment after all of that (clusters that never
-    needed splitting only appear at level 0, so reading any single level
-    would drop nodes).
+    graspologic-native is the Rust engine that ``graspologic.partition.
+    hierarchical_leiden`` wraps; calling it directly drops graspologic's
+    ``numpy<2`` cap (which conflicts with pyarrow) and its Python <3.13
+    limit. The edge-list conversion and defaults below mirror graspologic's
+    wrapper (str node ids, weight attribute ``weight`` defaulting to 1.0,
+    resolution 1.0, randomness 0.001, one iteration, modularity), so the
+    partition is the same one graspologic would return.
+
+    ``member_cap`` is passed as ``max_cluster_size``: any cluster whose
+    membership exceeds it gets its own induced subnetwork, is re-partitioned,
+    and the result is folded back into the overall map — recursively, until
+    nothing exceeds the cap. Entries flagged ``is_final_cluster`` are the
+    per-node assignment after all of that (clusters that never needed
+    splitting only appear at level 0, so reading any single level would drop
+    nodes). Isolated nodes have no edges and so never reach the native call;
+    each is added back as its own singleton cluster, and a graph with no
+    edges at all returns None so the caller falls back to Louvain.
     """
     try:
-        from graspologic.partition import hierarchical_leiden  # type: ignore[import-not-found]
+        import graspologic_native as gn  # type: ignore[import-not-found]
     except ImportError:
         return None
+    if graph.is_directed() or graph.is_multigraph():
+        logger.info("Leiden needs an undirected simple graph; falling back to Louvain")
+        return None
+
+    # Native ids must be str; keep a reverse map, refusing distinct nodes that
+    # stringify identically (graspologic raises on the same collision).
+    originals: dict[str, Any] = {}
+
+    def _node_id(node: Any) -> str:
+        as_str = str(node)
+        if originals.setdefault(as_str, node) != node:
+            raise ValueError("str(node) collides between distinct nodes")
+        return as_str
+
     try:
-        result = hierarchical_leiden(graph, max_cluster_size=member_cap, random_seed=42)
-        return result.final_level_hierarchical_clustering()
+        edges = [
+            (_node_id(source), _node_id(target), float(weight))
+            for source, target, weight in graph.edges(data="weight", default=1.0)
+        ]
+        clusters = gn.hierarchical_leiden(
+            edges=edges,
+            starting_communities=None,
+            resolution=1.0,
+            randomness=0.001,
+            iterations=1,
+            use_modularity=True,
+            max_cluster_size=member_cap,
+            seed=42,
+        )
+        partition = {originals[entry.node]: entry.cluster for entry in clusters if entry.is_final_cluster}
     except Exception as exc:  # noqa: BLE001
         logger.info("Leiden failed (%s); falling back to Louvain", exc)
         return None
+    if not partition:
+        return None  # nothing to partition (e.g. every node isolated): let Louvain handle it
+    # Isolated nodes never reach the native call; give each its own cluster, as
+    # Louvain does, so the partition covers the whole graph.
+    next_id = max(partition.values()) + 1
+    for node in graph.nodes:
+        if node not in partition:
+            partition[node] = next_id
+            next_id += 1
+    return partition
 
 
 def _louvain(graph) -> dict[Any, int]:
@@ -135,7 +182,7 @@ def _subdivide(graph, members: list[Any], member_cap: int) -> list[list[Any]]:
 
     Tries Leiden on the subgraph first and only falls back to Louvain, exactly
     as the top-level pass does. So the "Louvain fallback" is a hybrid whenever
-    graspologic is installed but the top-level Leiden call returned nothing:
+    graspologic-native is installed but the top-level Leiden call returned nothing:
     Louvain partitions the whole graph, then Leiden re-partitions the oversized
     and sparse clusters. Both paths therefore converge on the same
     subdivision behaviour, which is why only the top-level algorithm is

@@ -142,7 +142,12 @@ def _run_fts_search(
     node_types: list[str] | None,
     limit: int,
 ) -> list[dict[str, Any]]:
-    """Execute the FTS-with-filter query as a single round trip."""
+    """Execute the FTS-with-filter query as a single round trip.
+
+    Raises :class:`~opentrace_agent.store.FTSUnavailableError` when the FTS
+    extension isn't loaded — there is no ranked answer to give.
+    """
+    store.require_fts()
     top = limit if not repo_id else min(limit * _FTS_OVERFETCH_MULT, _FTS_OVERFETCH_CAP)
 
     where_clauses: list[str] = []
@@ -193,7 +198,7 @@ def run_source_search(
     (``Function``, ``Class``, ...). *output_json* emits a structured
     object instead of formatted text.
     """
-    from opentrace_agent.store import GraphStore
+    from opentrace_agent.store import FTSUnavailableError, GraphStore
 
     store = GraphStore(db_path, read_only=True)
     try:
@@ -201,7 +206,10 @@ def run_source_search(
         # Over-fetch one row beyond `limit` so we can distinguish
         # "exactly `limit` matches in the graph" from "more existed,
         # truncated here". The +1 row is then trimmed before output.
-        results = _run_fts_search(store, query, resolved_repo, node_types, limit + 1)
+        try:
+            results = _run_fts_search(store, query, resolved_repo, node_types, limit + 1)
+        except FTSUnavailableError as exc:
+            raise click.ClickException(str(exc)) from exc
         truncated = len(results) > limit
         if truncated:
             results = results[:limit]

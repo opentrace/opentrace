@@ -19,11 +19,12 @@ from __future__ import annotations
 import pytest
 
 nx = pytest.importorskip("networkx")
-ladybug = pytest.importorskip("real_ladybug")
+ladybug = pytest.importorskip("ladybug")
 
 from opentrace_agent.pipeline.cluster import (  # noqa: E402
     Cluster,
     _cohesion,
+    _try_leiden,
     build_graph_from_store,
     detect_clusters,
     run_clustering,
@@ -105,6 +106,54 @@ class TestCohesion:
         g = nx.Graph()
         g.add_node("x")
         assert _cohesion(g, ["x"]) == 0.0
+
+
+class TestLeiden:
+    """The graspologic-native path (only runs with the ``graph-leiden`` extra)."""
+
+    @pytest.fixture(autouse=True)
+    def _needs_native(self):
+        pytest.importorskip("graspologic_native")
+
+    def test_partition_covers_connected_nodes_and_keeps_node_objects(self):
+        g = nx.karate_club_graph()  # int node ids — must come back as ints
+        partition = _try_leiden(g, member_cap=10)
+        assert partition is not None
+        assert set(partition) == set(g.nodes)
+
+    def test_member_cap_is_enforced(self):
+        g = nx.karate_club_graph()
+        partition = _try_leiden(g, member_cap=10)
+        sizes: dict[int, int] = {}
+        for cid in partition.values():
+            sizes[cid] = sizes.get(cid, 0) + 1
+        assert max(sizes.values()) <= 10
+
+    def test_deterministic(self):
+        g = nx.connected_caveman_graph(6, 7)
+        assert _try_leiden(g, member_cap=10) == _try_leiden(g, member_cap=10)
+
+    def test_directed_graph_falls_back(self):
+        assert _try_leiden(nx.DiGraph([("a", "b"), ("b", "c")]), member_cap=10) is None
+
+    def test_isolated_nodes_get_singleton_clusters(self):
+        g = nx.connected_caveman_graph(3, 5)
+        g.add_nodes_from(["lonely-a", "lonely-b"])
+        partition = _try_leiden(g, member_cap=10)
+        assert set(partition) == set(g.nodes)
+        connected_ids = {partition[n] for n in g.nodes if not str(n).startswith("lonely")}
+        assert partition["lonely-a"] != partition["lonely-b"]
+        assert {partition["lonely-a"], partition["lonely-b"]}.isdisjoint(connected_ids)
+
+    def test_edgeless_graph_falls_back_to_louvain(self):
+        g = nx.Graph()
+        g.add_nodes_from(["a", "b", "c"])
+        assert _try_leiden(g, member_cap=10) is None
+        assert sorted(len(c.members) for c in detect_clusters(g)) == [1, 1, 1]
+
+    def test_str_collision_falls_back(self):
+        g = nx.Graph([(1, "1"), ("1", 2)])  # 1 and "1" stringify identically
+        assert _try_leiden(g, member_cap=10) is None
 
 
 # ---------------------------------------------------------------------------

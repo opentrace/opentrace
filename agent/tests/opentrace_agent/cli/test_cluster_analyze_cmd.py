@@ -21,7 +21,7 @@ import json
 import pytest
 
 pytest.importorskip("networkx")
-pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from opentrace_agent.cli.analyze_cmd import run_analyze_cli  # noqa: E402
 from opentrace_agent.cli.cluster_cmd import run_cluster_cli  # noqa: E402

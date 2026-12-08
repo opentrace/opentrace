@@ -141,7 +141,7 @@ opentraceai cluster [--db PATH] [--json]
 | `--db PATH` | Graph DB |
 | `--json` | Output a structured summary instead of human-readable text |
 
-Stamps each member's `cluster` property; adds no nodes or edges. Idempotent — every assignment is rewritten on each run. Uses Leiden when `graspologic` is available, Louvain otherwise.
+Stamps each member's `cluster` property; adds no nodes or edges. Idempotent — every assignment is rewritten on each run. Uses Leiden when `graspologic-native` (the `graph-leiden` extra) is installed, Louvain otherwise.
 
 ## `opentraceai analyze`
 

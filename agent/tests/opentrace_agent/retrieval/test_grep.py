@@ -23,7 +23,7 @@ import time
 
 import pytest
 
-ladybug = pytest.importorskip("real_ladybug")
+ladybug = pytest.importorskip("ladybug")
 
 
 def _find_rg() -> str | None:

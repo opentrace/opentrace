@@ -24,11 +24,41 @@ import logging
 from collections import deque
 from typing import Any
 
-import real_ladybug as ladybug
+import ladybug
 
 from opentrace_agent.gen.schema_gen import NODE_TYPE_INDEX_METADATA
 
 logger = logging.getLogger(__name__)
+
+
+class FTSUnavailableError(RuntimeError):
+    """The LadybugDB FTS extension isn't loaded, so ranked search can't run."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            f"Full-text search is unavailable: the LadybugDB FTS extension could not be "
+            f"installed (LadybugDB {_ladybug_version()}): {reason}"
+        )
+        self.reason = reason
+
+
+def _ladybug_version() -> str:
+    return str(getattr(ladybug, "__version__", "unknown"))
+
+
+_CREATE_FTS_INDEX = "CALL CREATE_FTS_INDEX('Node', 'node_fts', ['search_text'], stemmer := 'porter')"
+
+# Which LadybugDB string hash the FTS index was built with, recorded in the
+# StoreInfo table. LadybugDB 0.21 changed it without changing the on-disk
+# storage version (upstream issue #1092), so an index built by real-ladybug
+# <= 0.15 opens fine but fails on any non-ASCII term: queries error with
+# "stale string primary-key hash index entry", and so do the deletes a
+# re-index runs. The first writable open without this marker rebuilds the
+# index from the stored search_text — no re-index needed. Bump the value if
+# a future engine upgrade needs another rebuild.
+_FTS_GENERATION_KEY = "fts_index_generation"
+_FTS_GENERATION = "lbug-0.21-string-hash"
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -212,19 +242,53 @@ class GraphStore:
         # One-shot latch for the pre-rename cluster-property warning; see
         # _warn_if_only_legacy_clusters.
         self._warned_legacy_clusters = False
+        # Why the FTS extension failed to load, or None when it loaded. Set by
+        # _load_extensions; read via fts_available.
+        self.fts_error: str | None = None
         self._load_extensions()
-        if not read_only:
+        if read_only:
+            self._warn_if_fts_index_stale()
+        else:
             self._ensure_schema()
 
     # -- schema ----------------------------------------------------------
 
     def _load_extensions(self) -> None:
-        """Install and load the FTS extension (required for full-text search)."""
+        """Load the FTS extension, installing it on first use.
+
+        LadybugDB ships FTS as a separately downloaded extension, cached under
+        ``~/.lbdb/extension/<version>/``. ``LOAD`` is tried first: it is
+        idempotent and works offline once the extension is cached. Only on a
+        miss do we ``INSTALL`` (a download from extension.ladybugdb.com) and
+        load again.
+
+        A failure is NOT fatal — the store still works and search degrades to
+        substring matching on names — but it must be loud: the extension host
+        keeps only the most recent LadybugDB releases, so a fresh install of a
+        pinned older release silently lost ranked search before this warned.
+        """
+        try:
+            self._conn.execute("LOAD EXTENSION FTS")
+            return
+        except RuntimeError:
+            pass  # not installed yet — fall through to INSTALL
         try:
             self._conn.execute("INSTALL FTS")
             self._conn.execute("LOAD EXTENSION FTS")
-        except RuntimeError:
-            pass  # already installed/loaded
+        except RuntimeError as exc:
+            self.fts_error = str(exc).strip()
+            logger.warning(
+                "Full-text search is unavailable: the LadybugDB FTS extension could not be "
+                "installed (LadybugDB %s): %s. Search falls back to substring matching on "
+                "node names.",
+                _ladybug_version(),
+                self.fts_error,
+            )
+
+    @property
+    def fts_available(self) -> bool:
+        """Whether the FTS extension loaded, i.e. ranked search can run."""
+        return self.fts_error is None
 
     def _ensure_schema(self) -> None:
         stmts = [
@@ -240,11 +304,64 @@ class GraphStore:
         except RuntimeError:
             pass  # column already exists
 
-        # FTS index (also not idempotent).
+        self._conn.execute("CREATE NODE TABLE IF NOT EXISTS StoreInfo(key STRING PRIMARY KEY, value STRING)")
+
+        # FTS index. Without the extension the CALL can't bind; it is created
+        # on the first writable open that has it.
+        if not self.fts_available:
+            return
+        if self._store_info(_FTS_GENERATION_KEY) == _FTS_GENERATION:
+            try:
+                self._conn.execute(_CREATE_FTS_INDEX)
+            except RuntimeError as exc:
+                # CREATE is not idempotent; only "already exists" is expected here.
+                if "already exists" not in str(exc):
+                    raise
+            return
+        # No marker: a fresh DB, or one whose FTS index an older LadybugDB
+        # built. Rebuild it once — see _FTS_GENERATION.
         try:
-            self._conn.execute("CALL CREATE_FTS_INDEX('Node', 'node_fts', ['search_text'], stemmer := 'porter')")
+            self._conn.execute("CALL DROP_FTS_INDEX('Node', 'node_fts')")
+            logger.info(
+                "Rebuilding the full-text index once for LadybugDB %s (it was built by an older release).",
+                _ladybug_version(),
+            )
+        except RuntimeError as exc:
+            # A fresh DB has no index yet ("Table Node doesn't have an index with
+            # name node_fts"). Anything else is a real failure: surface it here
+            # rather than as a misleading "already exists" from the CREATE below.
+            if "doesn't have an index" not in str(exc):
+                raise
+        self._conn.execute(_CREATE_FTS_INDEX)
+        self._conn.execute(
+            "MERGE (i:StoreInfo {key: $key}) SET i.value = $value",
+            parameters={"key": _FTS_GENERATION_KEY, "value": _FTS_GENERATION},
+        )
+
+    def _store_info(self, key: str) -> str | None:
+        """Read a ``StoreInfo`` value; None when unset or the table is absent."""
+        try:
+            result = self._conn.execute(
+                "MATCH (i:StoreInfo {key: $key}) RETURN i.value",
+                parameters={"key": key},
+            )
         except RuntimeError:
-            pass  # index already exists
+            return None  # table doesn't exist: a DB no writable open has migrated yet
+        return str(result.get_next()[0]) if result.has_next() else None
+
+    def _warn_if_fts_index_stale(self) -> None:
+        """On a read-only open, say so if the FTS index predates the rebuild.
+
+        A read-only handle can't rebuild it; until a writable open (any
+        ``opentraceai index``) does, queries for non-ASCII terms fail.
+        """
+        if self.fts_available and self._store_info(_FTS_GENERATION_KEY) != _FTS_GENERATION:
+            logger.warning(
+                "The full-text index in %s was built by an older LadybugDB release; searches for "
+                "non-ASCII terms will fail until it is rebuilt. Run `opentraceai index` once to "
+                "rebuild it.",
+                self.db_path,
+            )
 
     # -- id mirror ---------------------------------------------------------
 
@@ -825,10 +942,23 @@ class GraphStore:
     ) -> list[dict[str, Any]]:
         """Search nodes by name (case-insensitive substring), with optional FTS.
 
-        Tries FTS first, falls back to CONTAINS on name.
+        Tries FTS first, falls back to CONTAINS on name. Callers that must tell
+        ranked results from the unranked fallback use
+        :meth:`search_nodes_with_warning`.
         """
+        return self.search_nodes_with_warning(query, node_types=node_types, limit=limit)[0]
+
+    def search_nodes_with_warning(
+        self,
+        query: str,
+        node_types: list[str] | None = None,
+        limit: int = 50,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """:meth:`search_nodes`, plus a warning when FTS failed and the results
+        are the unranked substring fallback (None when FTS ran)."""
         from opentrace_agent.store.constants import INTERNAL_NODE_TYPES
 
+        warning: str | None = None
         # Try FTS first
         try:
             fts_results = self._fts_search(query, limit * 2)
@@ -846,9 +976,13 @@ class GraphStore:
                     nodes.append(n)
                     if len(nodes) >= limit:
                         break
-                return nodes
-        except Exception:
-            logger.debug("FTS search failed, using substring fallback", exc_info=True)
+                return nodes, None
+        except FTSUnavailableError as exc:
+            # Already logged once when the extension failed to load.
+            warning = f"{exc} Results are substring matches on node names, unranked."
+        except Exception as exc:  # noqa: BLE001 — degrade, but say so
+            logger.warning("Full-text search failed (%s); using substring fallback", exc)
+            warning = f"Full-text search failed ({exc}). Results are substring matches on node names, unranked."
 
         # Substring fallback
         q = query.lower()
@@ -864,7 +998,7 @@ class GraphStore:
             if type_set and n["type"] not in type_set:
                 continue
             nodes.append(n)
-        return nodes
+        return nodes, warning
 
     def search_graph(
         self,
@@ -1460,6 +1594,11 @@ class GraphStore:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    def require_fts(self) -> None:
+        """Raise :class:`FTSUnavailableError` unless ranked search can run."""
+        if self.fts_error is not None:
+            raise FTSUnavailableError(self.fts_error)
+
     # -- private helpers -------------------------------------------------
 
     def _fts_search(self, query: str, limit: int) -> list[tuple[str, float]]:
@@ -1472,7 +1611,10 @@ class GraphStore:
         much weaker one that merely arrived earlier. (Observed: a query where
         the second-best hit, a KnowledgeDoc, came back last behind six hits
         scoring a third as high — invisible at any sane limit.)
+
+        Raises :class:`FTSUnavailableError` when the extension isn't loaded.
         """
+        self.require_fts()
         result = self._conn.execute(
             "CALL QUERY_FTS_INDEX('Node', 'node_fts', $query, top := $limit) RETURN node.id, score",
             parameters={"query": query, "limit": limit},

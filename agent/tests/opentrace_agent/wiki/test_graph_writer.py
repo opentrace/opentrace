@@ -59,10 +59,10 @@ class TestParseDocLinks:
 
 
 # ---------------------------------------------------------------------------
-# Integrated graph-write tests (require real_ladybug)
+# Integrated graph-write tests (require ladybug)
 # ---------------------------------------------------------------------------
 
-ladybug = pytest.importorskip("real_ladybug")
+ladybug = pytest.importorskip("ladybug")
 
 from opentrace_agent.store import GraphStore  # noqa: E402
 from opentrace_agent.wiki.ingest.graph_writer import (  # noqa: E402

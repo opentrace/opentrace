@@ -31,7 +31,7 @@ from click.testing import CliRunner
 
 from opentrace_agent.cli.source_search import strip_repo_prefix  # noqa: E402
 
-real_ladybug = pytest.importorskip("real_ladybug")
+pytest.importorskip("ladybug")
 
 from opentrace_agent.cli.main import app  # noqa: E402
 from opentrace_agent.store import GraphStore  # noqa: E402

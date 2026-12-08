@@ -6,6 +6,8 @@ Install the `opentraceai` command-line tool to index repositories and run an MCP
 
 - **Python 3.12+**
 - **[`uv`](https://docs.astral.sh/uv/)** recommended — makes `uvx` and isolated installs trivial. See the [`uv` install guide](https://docs.astral.sh/uv/getting-started/installation/).
+- **OpenSSL 3.** The graph database (LadybugDB) links against it. Linux distros ship it; on macOS run `brew install openssl@3`. macOS 15 or later is required.
+- **Network access on first use.** Full-text search is a LadybugDB extension downloaded to `~/.lbdb/` the first time a graph is opened.
 
 ## Install
 
@@ -64,8 +66,8 @@ walked, so those files are never ingested.
 
 | Extra | What it pulls in | Required for |
 |---|---|---|
-| `graph-leiden` | `graspologic` (Python < 3.13) | The Leiden community detection algorithm. Without it, `opentraceai cluster` falls back to Louvain — slightly different output, not broken |
-| `summarization` | `optimum[onnxruntime]`, `transformers` | Local code summarization via `opentraceai augment` |
+| `graph-leiden` | `graspologic-native` | The Leiden community detection algorithm. Without it, `opentraceai cluster` falls back to Louvain — slightly different output, not broken |
+| `summarization` | `onnxruntime`, `tokenizers`, `huggingface-hub` | Local code summarization via `opentraceai augment` |
 
 === "uv tool"
 
