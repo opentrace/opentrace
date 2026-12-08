@@ -10,10 +10,11 @@ name: Preview PyPI Approval
 #   - `labeled` with `preview-pypi` by a user with write access: record a
 #     `preview-pypi/approved` commit status on the PR head SHA from the event
 #     payload (the head the maintainer was looking at).
-#   - `synchronize` on a same-repo PR that carries the label: approve the new
-#     head too. Only users with write access can push to base-repo branches.
-#   - `synchronize` on a fork PR that carries the label: remove the label so a
-#     maintainer has to review the new commits and re-apply it.
+#   - `synchronize` on a same-repo PR that carries the label, pushed by a person
+#     with write access: approve the new head too.
+#   - any other `synchronize` on a labelled PR (a fork, or a push by a bot/GitHub
+#     App or an account without write access): remove the label so a maintainer
+#     has to review the new commits and re-apply it.
 #
 # publish-preview.yml refuses to publish unless this status exists on the
 # built SHA, so the label removal is only a UX signal; the status is the gate.
@@ -48,11 +49,36 @@ jobs:
           BASE_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           SENDER: ${{ github.event.sender.login }}
+          SENDER_TYPE: ${{ github.event.sender.type }}
         with:
           script: |
-            const { ACTION, HEAD_SHA, HEAD_REPO, BASE_REPO, SENDER } = process.env;
+            const { ACTION, HEAD_SHA, HEAD_REPO, BASE_REPO, SENDER, SENDER_TYPE } = process.env;
             const prNumber = parseInt(process.env.PR_NUMBER, 10);
             const sameRepo = HEAD_REPO === BASE_REPO;
+
+            // Only a person with write access approves a SHA. Bots and GitHub
+            // Apps (dependency bots, coding agents) can hold contents write and
+            // push to base-repo branches, so a push of theirs is not a review.
+            const permissionOf = async (login) => {
+              try {
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  username: login,
+                });
+                return data.permission;
+              } catch (e) {
+                if (e.status === 404) return 'none';
+                throw e;
+              }
+            };
+            const senderCanApprove = async () => {
+              if (SENDER_TYPE === 'Bot') return { ok: false, why: 'bot account' };
+              const permission = await permissionOf(SENDER);
+              return ['admin', 'write'].includes(permission)
+                ? { ok: true }
+                : { ok: false, why: `'${permission}' access` };
+            };
 
             const approve = async (reason) => {
               await github.rest.repos.createCommitStatus({
@@ -67,22 +93,21 @@ jobs:
             };
 
             if (ACTION === 'labeled') {
-              // Applying labels only needs triage; publishing needs write.
-              const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                username: SENDER,
-              });
-              if (!['admin', 'write'].includes(data.permission)) {
-                core.setFailed(`@${SENDER} has '${data.permission}' access; 'preview-pypi' needs write access to approve a publish.`);
+              // Applying labels only needs triage; approving a publish needs write.
+              const check = await senderCanApprove();
+              if (!check.ok) {
+                core.setFailed(`@${SENDER} (${check.why}) can't approve a publish; 'preview-pypi' needs a person with write access.`);
                 return;
               }
               await approve(`labeled by @${SENDER}`);
               return;
             }
 
-            // synchronize
-            if (sameRepo) {
+            // synchronize: a same-repo push by a person with write access
+            // approves the new head. Anything else (a fork, a bot, or a pusher
+            // without write) drops the label so a maintainer reviews and re-applies it.
+            const check = sameRepo ? await senderCanApprove() : { ok: false, why: 'fork PR' };
+            if (check.ok) {
               await approve(`pushed by @${SENDER}`);
               return;
             }
@@ -97,4 +122,4 @@ jobs:
             } catch (e) {
               if (e.status !== 404) throw e;
             }
-            core.notice(`New commits on fork PR #${prNumber}: removed 'preview-pypi'. Re-apply it after reviewing ${HEAD_SHA}.`);
+            core.notice(`New commits on PR #${prNumber} (${check.why}, pushed by @${SENDER}): removed 'preview-pypi'. Re-apply it after reviewing ${HEAD_SHA}.`);

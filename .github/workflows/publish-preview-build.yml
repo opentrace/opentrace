@@ -17,8 +17,9 @@ on:
 jobs:
   build:
     name: Build preview package
-    # Build when a maintainer applies the label, and on pushes to same-repo PRs
-    # that carry it. Fork pushes are skipped: preview-pypi-approval.yml removes
+    # Build when anyone applies the label (this file doesn't check permission;
+    # preview-pypi-approval.yml's status is the gate), and on pushes to same-repo
+    # PRs that carry it. Fork pushes are skipped: preview-pypi-approval.yml removes
     # the label from fork PRs on push, and publish-preview.yml would refuse an
     # unapproved SHA anyway. This file runs from the PR's own copy, so it saves
     # doomed runs but enforces nothing; publish-preview.yml is the gate.
