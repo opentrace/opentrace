@@ -71,12 +71,14 @@ describe('EmbedStage error visibility', () => {
   });
 
   it('logs init failure and skips embedding without throwing', async () => {
-    WorkerEmbedderMock.mockImplementation(() => ({
-      init: vi.fn().mockRejectedValue(new Error('test: init failed')),
-      embed: vi.fn(),
-      dimension: () => 384,
-      dispose: vi.fn().mockResolvedValue(undefined),
-    }));
+    WorkerEmbedderMock.mockImplementation(function () {
+      return {
+        init: vi.fn().mockRejectedValue(new Error('test: init failed')),
+        embed: vi.fn(),
+        dimension: () => 384,
+        dispose: vi.fn().mockResolvedValue(undefined),
+      };
+    });
 
     const store = makeStore();
     const stage = new EmbedStage({
@@ -100,18 +102,20 @@ describe('EmbedStage error visibility', () => {
 
   it('logs batch failure and continues with the next batch', async () => {
     let embedCallCount = 0;
-    WorkerEmbedderMock.mockImplementation(() => ({
-      init: vi.fn().mockResolvedValue(undefined),
-      embed: vi.fn().mockImplementation(async (texts: string[]) => {
-        embedCallCount++;
-        if (embedCallCount === 1) {
-          throw new Error('test: toxic batch');
-        }
-        return texts.map(() => [0.1, 0.2, 0.3]);
-      }),
-      dimension: () => 3,
-      dispose: vi.fn().mockResolvedValue(undefined),
-    }));
+    WorkerEmbedderMock.mockImplementation(function () {
+      return {
+        init: vi.fn().mockResolvedValue(undefined),
+        embed: vi.fn().mockImplementation(async (texts: string[]) => {
+          embedCallCount++;
+          if (embedCallCount === 1) {
+            throw new Error('test: toxic batch');
+          }
+          return texts.map(() => [0.1, 0.2, 0.3]);
+        }),
+        dimension: () => 3,
+        dispose: vi.fn().mockResolvedValue(undefined),
+      };
+    });
 
     const store = makeStore();
     const stage = new EmbedStage({
@@ -139,12 +143,14 @@ describe('EmbedStage error visibility', () => {
       .mockImplementation(async (texts: string[]) =>
         texts.map(() => [0.1, 0.2, 0.3]),
       );
-    WorkerEmbedderMock.mockImplementation(() => ({
-      init: vi.fn().mockResolvedValue(undefined),
-      embed: embedMock,
-      dimension: () => 3,
-      dispose: vi.fn().mockResolvedValue(undefined),
-    }));
+    WorkerEmbedderMock.mockImplementation(function () {
+      return {
+        init: vi.fn().mockResolvedValue(undefined),
+        embed: embedMock,
+        dimension: () => 3,
+        dispose: vi.fn().mockResolvedValue(undefined),
+      };
+    });
 
     const store = makeStore();
     const stage = new EmbedStage({
@@ -180,12 +186,14 @@ describe('EmbedStage error visibility', () => {
       if (embedCallCount === 2) cancelled = true;
       return texts.map(() => [0.1, 0.2, 0.3]);
     });
-    WorkerEmbedderMock.mockImplementation(() => ({
-      init: vi.fn().mockResolvedValue(undefined),
-      embed: embedMock,
-      dimension: () => 3,
-      dispose: vi.fn().mockResolvedValue(undefined),
-    }));
+    WorkerEmbedderMock.mockImplementation(function () {
+      return {
+        init: vi.fn().mockResolvedValue(undefined),
+        embed: embedMock,
+        dimension: () => 3,
+        dispose: vi.fn().mockResolvedValue(undefined),
+      };
+    });
 
     const store = makeStore();
     const stage = new EmbedStage({
@@ -207,15 +215,17 @@ describe('EmbedStage error visibility', () => {
 
   it('skips the store write when cancellation lands during inference', async () => {
     let cancelled = false;
-    WorkerEmbedderMock.mockImplementation(() => ({
-      init: vi.fn().mockResolvedValue(undefined),
-      embed: vi.fn().mockImplementation(async (texts: string[]) => {
-        cancelled = true; // cancel arrives mid-inference
-        return texts.map(() => [0.1, 0.2, 0.3]);
-      }),
-      dimension: () => 3,
-      dispose: vi.fn().mockResolvedValue(undefined),
-    }));
+    WorkerEmbedderMock.mockImplementation(function () {
+      return {
+        init: vi.fn().mockResolvedValue(undefined),
+        embed: vi.fn().mockImplementation(async (texts: string[]) => {
+          cancelled = true; // cancel arrives mid-inference
+          return texts.map(() => [0.1, 0.2, 0.3]);
+        }),
+        dimension: () => 3,
+        dispose: vi.fn().mockResolvedValue(undefined),
+      };
+    });
 
     const store = makeStore();
     const stage = new EmbedStage({
@@ -241,16 +251,18 @@ describe('EmbedStage persistence batching', () => {
       await import('../../../runner/browser/enricher/embedder/workerEmbedder');
     WorkerEmbedderMock = vi.mocked(mod.WorkerEmbedder);
     WorkerEmbedderMock.mockReset();
-    WorkerEmbedderMock.mockImplementation(() => ({
-      init: vi.fn().mockResolvedValue(undefined),
-      embed: vi
-        .fn()
-        .mockImplementation(async (texts: string[]) =>
-          texts.map(() => [0.1, 0.2, 0.3]),
-        ),
-      dimension: () => 3,
-      dispose: vi.fn().mockResolvedValue(undefined),
-    }));
+    WorkerEmbedderMock.mockImplementation(function () {
+      return {
+        init: vi.fn().mockResolvedValue(undefined),
+        embed: vi
+          .fn()
+          .mockImplementation(async (texts: string[]) =>
+            texts.map(() => [0.1, 0.2, 0.3]),
+          ),
+        dimension: () => 3,
+        dispose: vi.fn().mockResolvedValue(undefined),
+      };
+    });
   });
 
   afterEach(() => {
