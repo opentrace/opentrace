@@ -867,6 +867,44 @@ describe('post-build settle interpolation', () => {
     expect(r.posArray[4]).toBeCloseTo(200, 1);
   });
 
+  it('glides to a far-off layout over about a second, landing exactly', async () => {
+    const r = await finalizedBuild();
+    r.posArray.set([100, 0, 0, 0, 100, 0]);
+    r.layoutPos.set(r.posArray);
+    r.beginLayoutReflow(true);
+    // A post already in flight barely moves anything: the glide keeps waiting.
+    r.updatePositionsFromBuffer(new Float64Array([101, 0, 0, 0, 101, 0]));
+    expect(r.glideStart).toBe(0);
+
+    r.updatePositionsFromBuffer(new Float64Array([-100, 0, 0, 0, -100, 0]));
+    const start = r.glideStart as number;
+    expect(start).toBeGreaterThan(0);
+    const from = r.posArray[0];
+    r.updateStreamInterp(start + 100);
+    expect(from - r.posArray[0]).toBeLessThan(20); // eases in, no jump
+    r.updateStreamInterp(start + 550);
+    expect(r.posArray[0]).toBeGreaterThan(-60);
+    expect(r.posArray[0]).toBeLessThan(60);
+    // The target moves on mid-glide; the end still lands on the newest one.
+    r.updatePositionsFromBuffer(new Float64Array([-120, 0, 0, 0, -120, 0]));
+    r.updateStreamInterp(start + 5000);
+    expect(r.posArray[0]).toBeCloseTo(-120, 1);
+    expect(r.glideStart).toBe(0);
+  });
+
+  it('tells the caller when the last node has grown in, once', async () => {
+    const r = makeRenderer();
+    r.hasUserMovedCamera = true;
+    r.beginLiveGrow();
+    await setData(r, [node('a'), node('b')], []);
+    let done = 0;
+    r.endLiveGrow(() => done++);
+    expect(done).toBe(0);
+    r.finalizeLiveGrow();
+    r.finalizeLiveGrow();
+    expect(done).toBe(1);
+  });
+
   it('does not interpolate settle posts during a node drag', async () => {
     const r = await finalizedBuild();
     r.dragNodeIndex = 0; // a drag is in progress

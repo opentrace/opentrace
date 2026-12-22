@@ -249,7 +249,7 @@ export interface UseForceLayout3dResult {
   nodeSizes: Map<string, number>;
   simRunning: boolean;
   reheat: () => void;
-  reseed: () => void;
+  reseed: (options?: { hold?: boolean }) => void;
   setNebula: (enabled: boolean, baseMode: LayoutMode) => void;
   restart: () => void;
   toggleSim: () => void;
@@ -819,12 +819,17 @@ export function useForceLayout3d(
   }, [postToWorker]);
 
   /** Re-lay-out the graph from scratch (fresh seed) — used on preset switches
-   *  so the result is independent of the layout currently on screen. */
-  const reseed = useCallback(() => {
-    postToWorker({ type: 'reseed' });
-    simRunningRef.current = true;
-    setSimRunning(true);
-  }, [postToWorker]);
+   *  and at the end of a live build, so the result is independent of the layout
+   *  currently on screen. `hold` keeps that layout visible until the new one has
+   *  opened up. */
+  const reseed = useCallback(
+    (options?: { hold?: boolean }) => {
+      postToWorker({ type: 'reseed', hold: options?.hold });
+      simRunningRef.current = true;
+      setSimRunning(true);
+    },
+    [postToWorker],
+  );
 
   /** Toggle the nebula cloud layout. `baseMode` is the layout to fall back to
    *  when disabling (the app's current layout mode). */

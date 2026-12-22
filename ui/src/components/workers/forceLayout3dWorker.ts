@@ -123,7 +123,12 @@ export type Worker3DInMessage =
   | { type: 'fix-node'; nodeId: string; x: number; y: number }
   | { type: 'unfix-node'; nodeId: string }
   | { type: 'reheat' }
-  | { type: 'reseed' }
+  | {
+      type: 'reseed';
+      /** Keep the current shape on screen until the new one has opened up,
+       *  instead of showing the collapse a fresh start begins with. */
+      hold?: boolean;
+    }
   | { type: 'set-nebula'; enabled: boolean; baseMode: LayoutMode }
   | { type: 'stop' }
   | { type: 'start' }
@@ -194,6 +199,9 @@ let streamInterval: ReturnType<typeof setInterval> | null = null;
 // the clean mind-map starburst rather than relaxing into a ball.
 let treeSeed = new Float64Array(0);
 
+/** True while a held reseed is still opening up; nothing is posted until then. */
+let holdPosts = false;
+
 // computeNebulaCloud() target positions; the nebula sim gently anchors each
 // node here (see makeNebulaAnchorForce) so the cloud's density gradient holds.
 let nebulaSeed = new Float64Array(0);
@@ -228,6 +236,9 @@ const SETTLE_BUDGET_MS = 9000;
 /** Fewest ticks a full cool-down may be squeezed into; below this the layout
  *  freezes before clusters have formed. */
 const MIN_SETTLE_TICKS = 36;
+/** A held reseed starts posting positions once alpha falls to this: by then the
+ *  graph has expanded from its seed to roughly its final extent. */
+const HOLD_UNTIL_ALPHA = 0.5;
 /** Longest the first layout pass may run before anything is shown. */
 const FIRST_PAINT_BUDGET_MS = 350;
 // Tree mode is a DETERMINISTIC radial mind-map: nodes are anchored to their
@@ -357,6 +368,7 @@ function startStreaming(): void {
   streamInterval = setInterval(() => {
     if (!sim) return;
     if (sim.alpha() < SETTLE_ALPHA) {
+      holdPosts = false;
       postPositions();
       stopStreaming();
       settled = true;
@@ -365,6 +377,8 @@ function startStreaming(): void {
       } satisfies Worker3DOutMessage);
       return;
     }
+    if (holdPosts && sim.alpha() > HOLD_UNTIL_ALPHA) return;
+    holdPosts = false;
     postPositions();
   }, interval);
 }
@@ -1591,6 +1605,7 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
   switch (msg.type) {
     case 'init': {
       stopStreaming();
+      holdPosts = false;
       sim?.stop();
       communities = msg.communities;
       defaultTheta = Math.max(
@@ -1806,6 +1821,7 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
       // replays) permanently missing their relational pull.
       if (added === 0 && linksAdded === 0) break;
 
+      const heatBefore = settled ? 0 : sim.alpha();
       sim.stop();
       stopStreaming();
       // Deterministic layouts must re-seed so the newly-added nodes get a
@@ -1823,7 +1839,9 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
       // reveal isn't chasing a jumping target (reads as smooth, not jittery).
       // The final full settle happens once at end-of-build (release-pins).
       // Non-live adds reheat normally.
-      sim.alpha(msg.pinExisting ? 0.12 : 0.3).restart();
+      // A late batch must not cut short a layout that is still cooling (such as
+      // the from-scratch one at the end of a build), so never lower the heat.
+      sim.alpha(msg.pinExisting ? 0.12 : Math.max(0.3, heatBefore)).restart();
       settled = false;
       startStreaming();
       postPositions();
@@ -2076,6 +2094,7 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
     // before (otherwise the prior preset's shape bleeds into the new one).
     case 'reseed': {
       if (!sim || !cachedConfig) break;
+      holdPosts = msg.hold ?? false;
       sim.stop();
       // Deterministic layouts (nebula/tree/onion) re-derive their positions from
       // scratch — they IGNORE the prior arrangement, so reseeding = recompute.

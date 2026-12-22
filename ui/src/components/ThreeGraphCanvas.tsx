@@ -334,20 +334,23 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
         didLiveGrowRef.current = true;
         r.beginLiveGrow();
       } else {
-        r.endLiveGrow();
-        releasePins();
-        // Keep the grown arrangement — do NOT reseed. The build is configured
-        // with the active preset's layout/physics up front (see GraphViewer's
-        // live-stream preset effect), so the graph already grows into that
-        // shape; a from-scratch reseed here would just re-explode it into a
-        // path-dependent variant. Only re-fit the camera to frame the settled
-        // result.
         if (didLiveGrowRef.current) {
           didLiveGrowRef.current = false;
-          r.scheduleAutoFit(800);
+          // Lay the finished graph out from scratch, exactly as its preset chip
+          // does. Growing batch by batch leaves clumps and bare patches that
+          // more settling never evens out. `hold` hides the collapsed start, so
+          // nodes glide from where they grew to their final places.
+          r.endLiveGrow(() => {
+            r.beginLayoutReflow(true);
+            reseed({ hold: true });
+            r.scheduleAutoFit(800);
+          });
+        } else {
+          r.endLiveGrow();
+          releasePins();
         }
       }
-    }, [liveGrow, layoutReady, releasePins]);
+    }, [liveGrow, layoutReady, releasePins, reseed]);
 
     // ── Set data when layout is ready ───────────────────────────────────
     const prevNodeIdsRef = useRef<Set<string>>(new Set());

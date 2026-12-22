@@ -402,6 +402,8 @@ const GROW_FOLLOW_ALPHA = 0.08;
  *  re-bases from the node's actual position, so the mild perpetual lag never
  *  accumulates. */
 const LIVE_INTERP_SLACK = 1.2;
+/** How long nodes take to glide from the grown shape to the finished layout. */
+const REFLOW_GLIDE_MS = 1100;
 /** Assumed inter-post interval (ms) before two posts have been observed. */
 const LIVE_INTERP_DEFAULT_MS = 120;
 /** EMA weight for the newest measured inter-post interval (rest = history), so
@@ -648,6 +650,7 @@ export class ThreeRenderer {
   private liveGrowLastBirth = 0;
   /** Set by endLiveGrow(): wall-clock at which the last grow-in completes. */
   private liveGrowFinishAt: number | null = null;
+  private liveGrowDone: (() => void) | null = null;
   /** Frame counter for throttling per-frame edge/camera work during the build. */
   private liveGrowFrame = 0;
   /** Monotonic, low-pass-smoothed framing radius the live camera eases toward.
@@ -860,7 +863,15 @@ export class ThreeRenderer {
   /** 3D: the last fit happened while the layout was still moving. A large graph
    *  starts tight and grows several times over, right past the camera, so it is
    *  framed again once it has settled. */
+  /** See beginLayoutReflow: waiting for the post that starts the glide, when it
+   *  started (0 = not gliding), and the eased share covered so far. */
+  private glideArmed = false;
+  private glideStart = 0;
+  private glideDone = 0;
   private fitOnSettle = false;
+  /** A build finished before its final layout did: frame the graph again on
+   *  settle, unless the user has taken the camera by then. */
+  private reframeBuildOnSettle = false;
   // 0 = nodes hold their screen size (big at overview), 1 = nodes track the
   // world scale (small at overview) — same direction as the 3D size gain.
   private zoomSizeExponent = 0.2;
@@ -3513,14 +3524,19 @@ export class ThreeRenderer {
    *
    *  Sets layoutSettled/ambientActive false up-front (mirroring the
    *  setLayoutSettled(false) that the simRunning effect fires a beat later) so
-   *  the very first post is already interpolated rather than racing that effect. */
-  beginLayoutReflow(): void {
+   *  the very first post is already interpolated rather than racing that effect.
+   *
+   *  `glide` is for a layout whose first post lands far from what is on screen:
+   *  that one move is spread over REFLOW_GLIDE_MS instead of one post interval. */
+  beginLayoutReflow(glide = false): void {
     if (this.nodeArray.length === 0) return;
     // A live build owns node motion with its own easing; don't fight it.
     if (this.liveGrowActive || this.buildAnim !== null) return;
     this.layoutSettled = false;
     this.ambientActive = false;
     this.postBuildSettle = true;
+    this.glideArmed = glide;
+    this.glideStart = 0;
     this.layoutInterpStart = 0;
     this.layoutInterpDur = 0;
     this.layoutInterpActive = false;
@@ -3550,8 +3566,56 @@ export class ThreeRenderer {
       pos[o + 1] = y;
       pos[o + 2] = z;
     }
-    if (toTargets) this.requestRender();
-    else this.markPositionsDirty();
+    if (toTargets) {
+      this.maybeStartGlide();
+      this.requestRender();
+    } else this.markPositionsDirty();
+  }
+
+  /** Start the armed glide once a post has moved the targets far from where the
+   *  nodes are drawn. Posts already in flight when it was armed move them little
+   *  and are skipped. */
+  private maybeStartGlide(): void {
+    if (!this.glideArmed || this.glideStart > 0) return;
+    const n = this.nodeArray.length;
+    const step = Math.max(1, Math.floor(n / 500));
+    let moved = 0;
+    let extent = 0;
+    for (let i = 0; i < n; i += step) {
+      const o = i * 3;
+      const x = this.posArray[o];
+      const y = this.posArray[o + 1];
+      const z = this.posArray[o + 2];
+      moved += Math.hypot(
+        this.layoutPos[o] - x,
+        this.layoutPos[o + 1] - y,
+        this.layoutPos[o + 2] - z,
+      );
+      extent += Math.hypot(x, y, z);
+    }
+    if (moved < extent * 0.1) return;
+    this.glideArmed = false;
+    this.glideStart = performance.now();
+    this.glideDone = 0;
+  }
+
+  /** One frame of the glide: cover the eased share of what is left between each
+   *  node and its (still moving) target, so all of them arrive together. */
+  private updateGlide(now: number): void {
+    const t = Math.min(1, (now - this.glideStart) / REFLOW_GLIDE_MS);
+    const eased = t * t * (3 - 2 * t);
+    const share = t >= 1 ? 1 : (eased - this.glideDone) / (1 - this.glideDone);
+    this.glideDone = eased;
+    const pos = this.posArray;
+    const lp = this.layoutPos;
+    const end = this.nodeArray.length * 3;
+    for (let o = 0; o < end; o++) pos[o] += (lp[o] - pos[o]) * share;
+    if (t < 1) return;
+    // Hand back to per-post interpolation from exactly here.
+    this.glideStart = 0;
+    if (this.layoutInterpPrev.length >= end) {
+      this.layoutInterpPrev.set(pos.subarray(0, end));
+    }
   }
 
   updatePositions(positions: Map<string, { x: number; y: number }>): void {
@@ -4983,8 +5047,12 @@ export class ThreeRenderer {
     if (settled) {
       this.lastInputAt = performance.now();
       this.fadeRadius = 0;
-      if (this.fitOnSettle && this.mode3d) this.animateReframe3D();
+      const reframe =
+        this.fitOnSettle ||
+        (this.reframeBuildOnSettle && !this.hasUserMovedCamera);
+      if (reframe && this.mode3d) this.animateReframe3D();
       this.fitOnSettle = false;
+      this.reframeBuildOnSettle = false;
       // Skipped while a live build streams in, so catch up now.
       this.fillGlowIndex();
     }
@@ -5979,6 +6047,7 @@ export class ThreeRenderer {
    *  pop), already-placed nodes stay put (kept stable by worker-side pinning).
    *  Does NOT restart on each add. Camera follows the growing graph. */
   beginLiveGrow(): void {
+    this.liveGrowDone = null;
     if (this.liveGrowActive) return;
     this.liveGrowActive = true;
     this.liveGrowFinishAt = null;
@@ -6000,9 +6069,11 @@ export class ThreeRenderer {
   }
 
   /** Begin leaving live-build GRACEFULLY: stop accepting new nodes but keep
-   *  animating so in-flight grow-ins finish, then finalize. */
-  endLiveGrow(): void {
+   *  animating so in-flight grow-ins finish, then finalize. `onDone` runs once
+   *  the last node has grown in; a new build starting first drops it. */
+  endLiveGrow(onDone?: () => void): void {
     if (!this.liveGrowActive || this.liveGrowFinishAt !== null) return;
+    this.liveGrowDone = onDone ?? null;
     this.liveGrowFinishAt = Math.max(
       performance.now(),
       this.liveGrowLastBirth + GROW_REVEAL_MS,
@@ -6017,10 +6088,8 @@ export class ThreeRenderer {
     if (this.nodeGeometry && this.nodeArray.length > 0) {
       const n = this.nodeArray.length;
       this.centroidsDirty = true;
+      this.posArray.set(this.layoutPos.subarray(0, n * 3));
       for (let i = 0; i < n; i++) {
-        this.posArray[i * 3] = this.layoutPos[i * 3];
-        this.posArray[i * 3 + 1] = this.layoutPos[i * 3 + 1];
-        this.posArray[i * 3 + 2] = this.layoutPos[i * 3 + 2];
         this.sizeArray[i] = this.growTargetSize[i] ?? this.sizeArray[i];
       }
       (this.nodeGeometry.getAttribute('aSize') as BufferAttribute).needsUpdate =
@@ -6031,7 +6100,7 @@ export class ThreeRenderer {
       this.updateEdgePositions();
       this.updateEdgeAlpha();
     }
-    // The worker keeps streaming its release-pins settle after the build ends.
+    // The worker lays the finished graph out from scratch after the build ends.
     // Keep snapshot-interpolating those posts so the settle stays as smooth as
     // the build instead of stepping at the ~5Hz stream rate. Only arm while the
     // layout is still settling; updateStreamInterp clears it the moment the
@@ -6046,8 +6115,10 @@ export class ThreeRenderer {
     // the eased zoomToFit). This catches up any zoom the live follow didn't
     // finish when parsing was fast — no end snap.
     if (!this.hasUserMovedCamera) {
-      if (this.mode3d) this.animateReframe3D();
-      else this.zoomToFit(800);
+      if (this.mode3d) {
+        this.animateReframe3D();
+        this.reframeBuildOnSettle = true;
+      } else this.zoomToFit(800);
     }
     // liveGrowActive just flipped false — re-evaluate ambient so a user toggle
     // that arrived mid-build (suppressed by the liveGrowActive guard) can
@@ -6058,6 +6129,9 @@ export class ThreeRenderer {
     // (skipped while liveGrowActive to avoid chasing reallocating buffers).
     this.syncCurvedEdges();
     this.requestRender();
+    const onDone = this.liveGrowDone;
+    this.liveGrowDone = null;
+    onDone?.();
   }
 
   /** Reconcile render state after a live-build rebuild: existing nodes keep
@@ -6278,6 +6352,8 @@ export class ThreeRenderer {
         this.markPositionsDirty();
       }
       this.postBuildSettle = false;
+      this.glideArmed = false;
+      this.glideStart = 0;
       return;
     }
     const ti =
@@ -6292,7 +6368,10 @@ export class ThreeRenderer {
     const prev = this.layoutInterpPrev;
     const lp = this.layoutPos;
     const end = n * 3;
-    for (let o = 0; o < end; o++) pos[o] = prev[o] + (lp[o] - prev[o]) * ti;
+    if (this.glideStart > 0) this.updateGlide(now);
+    else {
+      for (let o = 0; o < end; o++) pos[o] = prev[o] + (lp[o] - prev[o]) * ti;
+    }
     this.centroidsDirty = true;
     (
       this.nodeGeometry.getAttribute('position') as BufferAttribute
