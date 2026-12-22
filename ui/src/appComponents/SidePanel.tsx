@@ -41,6 +41,12 @@ import HistoryPanel from './HistoryPanel';
 import IndexMetadataPanel from './IndexMetadataPanel';
 import './SidePanel.css';
 
+/** "DEPENDS_ON" → "Depends on" */
+function relationshipLabel(type: string): string {
+  const words = type.replace(/_/g, ' ').toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export type SidePanelTab = 'filters' | 'discover' | 'history' | 'details';
 
 /** Node types whose source/body can be fetched and displayed. KnowledgeDoc is a
@@ -253,7 +259,7 @@ export default function SidePanel({
   const panelRef = useRef<HTMLDivElement>(null);
   const { width: panelWidth, handleMouseDown } = useResizablePanel({
     storageKey: 'ot_side_panel_width',
-    defaultWidth: 360,
+    defaultWidth: 300,
     minWidth: 220,
     maxWidth: 900,
     side: 'right',
@@ -304,24 +310,35 @@ export default function SidePanel({
   const selectedNodeEdges = useMemo<NodeEdge[]>(() => {
     if (!selectedNode) return [];
     const nodeId = selectedNode.id;
-    const nodeMap = new Map(filteredGraphData.nodes.map((n) => [n.id, n]));
-    return filteredGraphData.links
-      .filter((l) => linkId(l.source) === nodeId || linkId(l.target) === nodeId)
-      .map((l) => {
-        const sourceId = linkId(l.source);
-        const targetId = linkId(l.target);
-        const isOutgoing = sourceId === nodeId;
-        const otherId = isOutgoing ? targetId : sourceId;
-        const otherNode = nodeMap.get(otherId);
-        return {
-          direction: isOutgoing ? ('outgoing' as const) : ('incoming' as const),
-          label: l.label || 'unknown',
-          properties: l.properties,
-          otherNodeId: otherId,
-          otherNodeName: otherNode?.name ?? otherId,
-          otherNodeType: otherNode?.type,
-        };
-      });
+    const touching = filteredGraphData.links.filter(
+      (l) => linkId(l.source) === nodeId || linkId(l.target) === nodeId,
+    );
+    // Look up only the neighbours, not every node in the graph.
+    const wanted = new Set<string>();
+    for (const l of touching) {
+      wanted.add(linkId(l.source));
+      wanted.add(linkId(l.target));
+    }
+    const nodeMap = new Map(
+      filteredGraphData.nodes
+        .filter((n) => wanted.has(n.id))
+        .map((n) => [n.id, n]),
+    );
+    return touching.map((l) => {
+      const sourceId = linkId(l.source);
+      const targetId = linkId(l.target);
+      const isOutgoing = sourceId === nodeId;
+      const otherId = isOutgoing ? targetId : sourceId;
+      const otherNode = nodeMap.get(otherId);
+      return {
+        direction: isOutgoing ? ('outgoing' as const) : ('incoming' as const),
+        label: l.label || 'unknown',
+        properties: l.properties,
+        otherNodeId: otherId,
+        otherNodeName: otherNode?.name ?? otherId,
+        otherNodeType: otherNode?.type,
+      };
+    });
   }, [selectedNode, filteredGraphData.nodes, filteredGraphData.links]);
 
   // ─── Derived: filter sections for the FilterPanel UI ──────────────────
@@ -389,7 +406,7 @@ export default function SidePanel({
     const linkFilterItems: FilterItem[] = availableLinkTypes.map(
       ({ type, count }) => ({
         key: type,
-        label: type.toUpperCase(),
+        label: relationshipLabel(type),
         count,
         color: getLinkColor(type),
         hidden: hiddenLinkTypes.has(type),
@@ -431,7 +448,7 @@ export default function SidePanel({
     }
 
     sections.push({
-      title: 'Node Types',
+      title: 'Node types',
       items: nodeFilterItems,
       onToggle: toggleNodeFilter,
       onShowAll: () => {
@@ -449,10 +466,10 @@ export default function SidePanel({
     });
 
     sections.push({
-      title: 'Edges',
+      title: 'Relationships',
       items: linkFilterItems,
       indicator: 'line',
-      emptyMessage: 'No edges',
+      emptyMessage: 'No relationships',
       onToggle: (key) =>
         setHiddenLinkTypes((prev) => {
           const next = new Set(prev);

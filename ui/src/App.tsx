@@ -35,6 +35,9 @@ import { CompileJobProvider } from './providers/CompileJobProvider';
 import CompileProgressPanel from './appComponents/CompileProgressPanel';
 import './App.css';
 
+/** Matches --settings-drawer-width's default in SettingsDrawer.css. */
+const SETTINGS_WIDTH = 420;
+
 interface AppProps {
   version?: string;
   buildTime?: string;
@@ -128,10 +131,12 @@ function AppInner({
   );
 
   const isNewUser = !localStorage.getItem('ot:hasVisited');
-  const [showChat, setShowChat] = useState(!isNewUser);
+  // On phones and tablets a panel covers most of the graph, so start closed.
+  const [panelsStartOpen] = useState(() => window.innerWidth > 1024);
+  const [showChat, setShowChat] = useState(panelsStartOpen && !isNewUser);
   const [chatWidth, setChatWidth] = useState(480);
   const [showSettings, setShowSettings] = useState(false);
-  const [showHelp, setShowHelp] = useState(isNewUser);
+  const [showHelp, setShowHelp] = useState(panelsStartOpen && isNewUser);
   const helpWidth = 380;
   const [animationSettings, setAnimationSettings] = useState<AnimationSettings>(
     loadAnimationSettings,
@@ -359,9 +364,11 @@ function AppInner({
           chatWidth={
             isMobileSplit || graphFullscreen
               ? 0
-              : showHelp
-                ? helpWidth
-                : chatWidth
+              : showSettings
+                ? SETTINGS_WIDTH
+                : showHelp
+                  ? helpWidth
+                  : chatWidth
           }
           onToggleChat={handleToggleChat}
           showSettings={showSettings}

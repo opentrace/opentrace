@@ -93,6 +93,9 @@ interface PhysicsPanelProps {
   /** Ambient motion — gentle perpetual node drift once the layout settles. */
   ambientMotion?: boolean;
   onAmbientMotionChange?: (enabled: boolean) => void;
+  /** Light pulses along edges once the layout settles. */
+  edgePulses?: boolean;
+  onEdgePulsesChange?: (enabled: boolean) => void;
   onReheat?: () => void;
   onFitToScreen?: () => void;
   // 3D mode
@@ -150,6 +153,8 @@ export default function PhysicsPanel({
   onEdgeOpacityChange,
   ambientMotion = true,
   onAmbientMotionChange,
+  edgePulses = true,
+  onEdgePulsesChange,
   onReheat,
   onFitToScreen,
   mode3d = false,
@@ -380,6 +385,22 @@ export default function PhysicsPanel({
                 <span className="physics-toggle-label">Ambient motion</span>
                 <div
                   className={`physics-toggle-track${ambientMotion ? ' on' : ''}`}
+                >
+                  <div className="physics-toggle-thumb" />
+                </div>
+              </div>
+            )}
+            {onEdgePulsesChange && (
+              <div
+                className="physics-toggle-row"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdgePulsesChange(!edgePulses);
+                }}
+              >
+                <span className="physics-toggle-label">Light pulses</span>
+                <div
+                  className={`physics-toggle-track${edgePulses ? ' on' : ''}`}
                 >
                   <div className="physics-toggle-thumb" />
                 </div>

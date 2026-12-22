@@ -42,13 +42,6 @@ export interface PixiScaleBreakpoint {
   /** Cull edges where both endpoints are outside the visible viewport. */
   edgeViewportCulling: boolean;
 
-  // ── Interaction ─────────────────────────────────────────────────────
-
-  /** Hide all edge Graphics layers during zoom/pan for instant response. */
-  hideEdgesOnInteraction: boolean;
-  /** Delay (ms) after the last zoom/pan event before edges are restored. */
-  interactionSettleDelay: number;
-
   // ── Physics ─────────────────────────────────────────────────────────
 
   /** Barnes-Hut theta for the charge force (higher = faster, less accurate). */
@@ -82,8 +75,6 @@ export const DEFAULT_BREAKPOINTS: PixiScaleBreakpoint[] = [
     edgeRedrawInterval: 100,
     edgeAlphaGate: false,
     edgeViewportCulling: false,
-    hideEdgesOnInteraction: false,
-    interactionSettleDelay: 800,
     barnesHutTheta: 0.9,
     dragTheta: 0.9,
     edgeHoverHitTest: true,
@@ -95,8 +86,6 @@ export const DEFAULT_BREAKPOINTS: PixiScaleBreakpoint[] = [
     edgeRedrawInterval: 100,
     edgeAlphaGate: true,
     edgeViewportCulling: false,
-    hideEdgesOnInteraction: false,
-    interactionSettleDelay: 1000,
     barnesHutTheta: 0.9,
     dragTheta: 1.2,
     edgeHoverHitTest: true,
@@ -108,8 +97,6 @@ export const DEFAULT_BREAKPOINTS: PixiScaleBreakpoint[] = [
     edgeRedrawInterval: 150,
     edgeAlphaGate: true,
     edgeViewportCulling: true,
-    hideEdgesOnInteraction: true,
-    interactionSettleDelay: 1300,
     barnesHutTheta: 0.9,
     dragTheta: 1.5,
     edgeHoverHitTest: false,
@@ -121,8 +108,6 @@ export const DEFAULT_BREAKPOINTS: PixiScaleBreakpoint[] = [
     edgeRedrawInterval: 200,
     edgeAlphaGate: true,
     edgeViewportCulling: true,
-    hideEdgesOnInteraction: true,
-    interactionSettleDelay: 1300,
     barnesHutTheta: 1.0,
     dragTheta: 1.5,
     edgeHoverHitTest: false,

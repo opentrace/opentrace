@@ -22,18 +22,23 @@ export default function GraphBadge({
   edgeCount,
   totalNodes,
   totalEdges,
+  className,
 }: GraphBadgeProps) {
   return (
-    <span className="graph-badge">
-      <span className="graph-badge-rendered">{nodeCount}</span>
+    <span className={`graph-badge${className ? ` ${className}` : ''}`}>
+      <span className="graph-badge-rendered">{nodeCount.toLocaleString()}</span>
       {totalNodes != null && (
-        <span className="graph-badge-total">({totalNodes})</span>
+        <span className="graph-badge-total">
+          ({totalNodes.toLocaleString()})
+        </span>
       )}
       <span className="graph-badge-label">nodes</span>
       <span className="graph-badge-sep">&middot;</span>
-      <span className="graph-badge-rendered">{edgeCount}</span>
+      <span className="graph-badge-rendered">{edgeCount.toLocaleString()}</span>
       {totalEdges != null && (
-        <span className="graph-badge-total">({totalEdges})</span>
+        <span className="graph-badge-total">
+          ({totalEdges.toLocaleString()})
+        </span>
       )}
       <span className="graph-badge-label">edges</span>
     </span>

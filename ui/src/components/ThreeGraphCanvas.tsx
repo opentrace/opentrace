@@ -41,6 +41,7 @@ import { useThemeKey } from './graph/useThemeKey';
 import { DEFAULT_LAYOUT_CONFIG } from './config/graphLayout';
 import { ThreeRenderer } from './three/ThreeRenderer';
 import { AppendTracker } from './three/appendPrefix';
+import { LinkCounter } from './graph/edgeTable';
 import { takeUnsentRenderLinks } from './three/sentLinks';
 import { useForceLayout3d } from './three/useForceLayout3d';
 
@@ -84,6 +85,8 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       zoomSizeExponent: zoomSizeExponentProp,
       labelScale: labelScaleProp,
       edgeOpacity: edgeOpacityProp,
+      edgePulses = true,
+      viewInset,
       chargeStrength: chargeStrengthProp,
       linkDistance: linkDistanceProp,
       compactConfig: compactConfigProp,
@@ -134,8 +137,9 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       true,
       nodes,
       links,
-      searchQuery,
-      selectedNodeId,
+      // The app passes finished highlights in; don't walk the graph again here.
+      highlightNodesProp ? '' : searchQuery,
+      highlightNodesProp ? null : selectedNodeId,
       hops,
       filterState,
     );
@@ -351,7 +355,7 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
     // Diffing against this catches resolve-stage edges whose endpoints BOTH
     // arrived in earlier batches — an endpoint-membership filter never sends
     // those. Reset whenever the renderer does a full setData.
-    const sentLinkKeysRef = useRef<Set<string>>(new Set());
+    const sentLinkKeysRef = useRef(new LinkCounter());
     // Append fast path (live indexing): nodes/links grow by concat, so when
     // the prefix is element-identical only the suffix needs diffing. The
     // trackers gate that; any non-append transition (reload, filter rebuild,
@@ -403,7 +407,7 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       // so the build stays continuous + high-FPS. Pass the FULL graph; the
       // renderer diffs against what it holds (also catching late-arriving edges).
       if (liveGrow && allPrevPresent) {
-        // appendLiveData dedups internally (edgeKeySet); record the keys here
+        // appendLiveData dedups internally (edgeTable); record the keys here
         // too so the sent-set stays in sync for any later non-live update.
         takeUnsentRenderLinks(
           links,
@@ -468,7 +472,7 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
         // Full rebuild: fresh sent-set ⇒ the links tracker MUST reset with it
         // (its fast path assumes the previous array was scanned into the same
         // set).
-        sentLinkKeysRef.current = new Set();
+        sentLinkKeysRef.current = new LinkCounter();
         linksTrackerRef.current.reset();
         takeUnsentRenderLinks(
           links,
@@ -544,6 +548,23 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
         rendererRef.current.setEdgeOpacity(edgeOpacityProp);
       }
     }, [dataVersion, edgeOpacityProp]);
+
+    useEffect(() => {
+      rendererRef.current?.setEdgePulses(edgePulses);
+    }, [edgePulses]);
+
+    const insetLeft = viewInset?.left ?? 0;
+    const insetRight = viewInset?.right ?? 0;
+    const insetTop = viewInset?.top ?? 0;
+    const insetBottom = viewInset?.bottom ?? 0;
+    useEffect(() => {
+      rendererRef.current?.setViewInset({
+        left: insetLeft,
+        right: insetRight,
+        top: insetTop,
+        bottom: insetBottom,
+      });
+    }, [insetLeft, insetRight, insetTop, insetBottom]);
 
     useEffect(() => {
       if (!dataVersion || !rendererRef.current) return;

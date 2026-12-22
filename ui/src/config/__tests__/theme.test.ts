@@ -17,45 +17,45 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// theme.ts has side effects at import (applyTheme(loadTheme())), so we
-// must mock document.documentElement before each dynamic import.
-
+// theme.ts has side effects at import, so each test imports it fresh.
 describe('theme config', () => {
   beforeEach(() => {
     vi.resetModules();
+    localStorage.clear();
+    delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.mode;
   });
 
-  it('loadTheme defaults to "clean"', async () => {
-    const { loadTheme } = await import('../theme');
-    expect(loadTheme()).toBe('clean');
+  it('applies the single theme and dark mode by default', async () => {
+    await import('../theme');
+    expect(document.documentElement.dataset.theme).toBe('opentrace');
+    expect(document.documentElement.dataset.mode).toBe('dark');
   });
 
-  it('loadMode defaults to "dark"', async () => {
+  it('ignores and clears a theme saved by the old picker', async () => {
+    localStorage.setItem('ot_theme', 'emerald');
+    await import('../theme');
+    expect(document.documentElement.dataset.theme).toBe('opentrace');
+    expect(localStorage.getItem('ot_theme')).toBeNull();
+  });
+
+  it('restores a saved light mode', async () => {
+    localStorage.setItem('ot_mode', 'light');
+    const { loadMode } = await import('../theme');
+    expect(loadMode()).toBe('light');
+    expect(document.documentElement.dataset.mode).toBe('light');
+  });
+
+  it('falls back to dark for an unknown saved mode', async () => {
+    localStorage.setItem('ot_mode', 'sepia');
     const { loadMode } = await import('../theme');
     expect(loadMode()).toBe('dark');
   });
 
-  it('applyTheme sets document.documentElement.dataset.theme', async () => {
-    const { applyTheme } = await import('../theme');
-    applyTheme('amethyst-haze');
-    expect(document.documentElement.dataset.theme).toBe('amethyst-haze');
-  });
-
-  it('applyMode sets document.documentElement.dataset.mode', async () => {
+  it('applyMode sets and persists the mode', async () => {
     const { applyMode } = await import('../theme');
     applyMode('light');
     expect(document.documentElement.dataset.mode).toBe('light');
-  });
-
-  it('loads saved theme from localStorage', async () => {
-    localStorage.setItem('ot_theme', 'sunset-horizon');
-    const { loadTheme } = await import('../theme');
-    expect(loadTheme()).toBe('sunset-horizon');
-  });
-
-  it('loads saved mode from localStorage', async () => {
-    localStorage.setItem('ot_mode', 'light');
-    const { loadMode } = await import('../theme');
-    expect(loadMode()).toBe('light');
+    expect(localStorage.getItem('ot_mode')).toBe('light');
   });
 });

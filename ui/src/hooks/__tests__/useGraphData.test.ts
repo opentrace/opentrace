@@ -26,7 +26,7 @@ vi.mock('../../store', () => ({
   useStore: () => ({ store: mockStore }),
 }));
 
-import { useGraphData } from '../useGraphData';
+import { liveFlushDelay, useGraphData } from '../useGraphData';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -129,5 +129,20 @@ describe('useGraphData', () => {
       { id: 'B', name: 'B', type: 'X' },
     ]);
     expect(result.current.lastSearchQuery).toBe('B');
+  });
+});
+
+describe('liveFlushDelay', () => {
+  it('keeps a fine wave while flushes are cheap', () => {
+    expect(liveFlushDelay(0)).toBe(70);
+    expect(liveFlushDelay(8)).toBe(70);
+  });
+
+  it('backs off in proportion to what a flush costs', () => {
+    expect(liveFlushDelay(100)).toBe(600);
+  });
+
+  it('is bounded, so the build never looks stuck', () => {
+    expect(liveFlushDelay(5000)).toBe(2500);
   });
 });

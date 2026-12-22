@@ -18,29 +18,28 @@
  * Community detection color palette and mapping utilities.
  * Separate from the type palette in nodeColors.ts to avoid confusion when toggling.
  *
- * Vibrant "jewel tone" palette — saturated 500/600-level hues rather than the
- * old washed-out 300-level pastels. Ordered to alternate warm/cool/neutral so
- * adjacent communities stay perceptually distinct, and tuned to stay rich and
- * legible against the dark canvas background.
+ * Soft mid-tones matching the module colors on opentrace.ai: light enough to
+ * read on charcoal, deep enough to read on paper. Ordered so neighbouring slots
+ * differ in hue, and free of orange, which means "selected".
  */
 
 const COMMUNITY_PALETTE = [
-  '#06b6d4', // Cyan 500
-  '#e11d48', // Rose 600
-  '#22c55e', // Green 500
-  '#8b5cf6', // Violet 500
-  '#f59e0b', // Amber 500
-  '#3b82f6', // Blue 500
-  '#ec4899', // Pink 500
-  '#84cc16', // Lime 500
-  '#d946ef', // Fuchsia 500
-  '#14b8a6', // Teal 500
-  '#f97316', // Orange 500
-  '#6366f1', // Indigo 500
-  '#10b981', // Emerald 500
-  '#ef4444', // Red 500
-  '#a855f7', // Purple 500
-  '#eab308', // Yellow 500
+  '#5db4dc', // sky
+  '#df8b9c', // rose
+  '#6cc08b', // mint
+  '#a894e6', // lilac
+  '#cdb457', // khaki
+  '#7e9cee', // periwinkle
+  '#d98bc6', // pink
+  '#94c062', // moss
+  '#58b8ac', // teal
+  '#c79a70', // sand
+  '#8f86d8', // iris
+  '#6fb0a0', // sage
+  '#c77fa0', // mauve
+  '#a9b45e', // olive
+  '#6fa8c9', // steel
+  '#b98ee0', // orchid
 ];
 
 const FALLBACK_COLOR = '#64748b'; // Slate grey
@@ -177,6 +176,9 @@ export function buildCommunityNames(
   return names;
 }
 
+/** Names per community considered for its label. */
+const MAX_HUB_CANDIDATES = 100;
+
 /**
  * Find the most representative node in a community.
  * Picks the node whose name is a prefix/substring of the most other members,
@@ -186,20 +188,27 @@ function findHubNode(members: NameableNode[]): string | null {
   if (members.length === 0) return null;
   if (members.length === 1) return members[0].name ?? members[0].id;
 
-  // Score each node by how many other members' names contain it as substring
-  const scores: { name: string; score: number; len: number }[] = [];
-  for (const node of members) {
-    if (!node.name) continue;
-    const lowerName = node.name.toLowerCase();
+  // Score names by how many other members' names contain them. Comparing every
+  // name with every other is quadratic, and froze the page for a minute on a
+  // 30k-member community. The winner is a name found inside many others, so it
+  // is a short one: only the shortest few compete.
+  const lowerNames = members.map((n) => (n.name ?? '').toLowerCase());
+  const candidates = new Map<string, string>();
+  members.forEach((node, i) => {
     // Skip very short names (single char, empty) — they'd match everything
-    if (lowerName.length <= 1) continue;
-    let score = 0;
-    for (const other of members) {
-      if (other === node || !other.name) continue;
-      if (other.name.toLowerCase().includes(lowerName)) score++;
+    const lower = lowerNames[i];
+    if (lower.length > 1 && !candidates.has(lower)) {
+      candidates.set(lower, node.name);
     }
-    scores.push({ name: node.name, score, len: node.name.length });
-  }
+  });
+  const scores = [...candidates]
+    .sort(([a], [b]) => a.length - b.length)
+    .slice(0, MAX_HUB_CANDIDATES)
+    .map(([lower, name]) => {
+      let score = -1; // it contains itself
+      for (const other of lowerNames) if (other.includes(lower)) score++;
+      return { name, score, len: name.length };
+    });
 
   if (scores.length === 0) {
     // All names are very short — pick the shortest

@@ -16,32 +16,16 @@
 
 import type { JobState } from '../job';
 import { HelpMenuButton } from './HelpMenuButton';
-import ThemeSelector from './ThemeSelector';
-
-const PlusIcon = () => (
-  <svg
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <line x1="12" y1="5" x2="12" y2="19" />
-    <line x1="5" y1="12" x2="19" y2="12" />
-  </svg>
-);
+import ModeToggle from './ModeToggle';
 
 const FilterIcon = () => (
   <svg
-    width="20"
-    height="20"
+    width="18"
+    height="18"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth="1.8"
     strokeLinecap="round"
     strokeLinejoin="round"
   >
@@ -51,12 +35,12 @@ const FilterIcon = () => (
 
 const CompassIcon = () => (
   <svg
-    width="20"
-    height="20"
+    width="18"
+    height="18"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth="1.8"
     strokeLinecap="round"
     strokeLinejoin="round"
   >
@@ -67,12 +51,12 @@ const CompassIcon = () => (
 
 const InfoIcon = () => (
   <svg
-    width="20"
-    height="20"
+    width="18"
+    height="18"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth="1.8"
     strokeLinecap="round"
     strokeLinejoin="round"
   >
@@ -84,12 +68,12 @@ const InfoIcon = () => (
 
 const ExportIcon = () => (
   <svg
-    width="20"
-    height="20"
+    width="18"
+    height="18"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth="1.8"
     strokeLinecap="round"
     strokeLinejoin="round"
   >
@@ -101,12 +85,12 @@ const ExportIcon = () => (
 
 const SpinnerIcon = () => (
   <svg
-    width="20"
-    height="20"
+    width="18"
+    height="18"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth="1.8"
     strokeLinecap="round"
     style={{ animation: 'spin 0.8s linear infinite' }}
   >
@@ -114,33 +98,14 @@ const SpinnerIcon = () => (
   </svg>
 );
 
-const SparklesIcon = () => (
-  <svg
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
-    <path d="M20 3v4" />
-    <path d="M22 5h-4" />
-    <path d="M4 17v2" />
-    <path d="M5 18H3" />
-  </svg>
-);
-
 const SettingsIcon = () => (
   <svg
-    width="20"
-    height="20"
+    width="18"
+    height="18"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth="1.8"
     strokeLinecap="round"
     strokeLinejoin="round"
   >
@@ -151,27 +116,46 @@ const SettingsIcon = () => (
 
 export const GitHubStarButton = () => (
   <a
-    className="github-star-btn"
+    className="toolbar-btn github-star-btn"
     href="https://github.com/opentrace/opentrace"
     target="_blank"
     rel="noopener noreferrer"
     title="Star on GitHub"
+    aria-label="Star on GitHub"
   >
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" />
-    </svg>
     <svg
-      width="16"
-      height="16"
+      width="18"
+      height="18"
       viewBox="0 0 24 24"
-      fill="currentColor"
+      fill="none"
       stroke="currentColor"
-      strokeWidth="1"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+      aria-hidden
     >
-      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+      <polygon points="12 2.5 15 8.6 21.7 9.6 16.8 14.3 18 21 12 17.8 6 21 7.200 14.300 2.300 9.600 9 8.600" />
     </svg>
-    <span className="star-label">Star</span>
+    <span className="ot-menu-label">Star on GitHub</span>
   </a>
+);
+
+/** Compact "Ask" button that stays in the top bar on phones and tablets, where
+ *  the full action list is folded into the menu. */
+export const MobileAskButton = ({
+  active,
+  onClick,
+}: {
+  active: boolean;
+  onClick: () => void;
+}) => (
+  <button
+    type="button"
+    className="toolbar-pill toolbar-pill--cta toolbar-ask-mobile"
+    onClick={onClick}
+    aria-pressed={active}
+  >
+    Ask
+  </button>
 );
 
 interface VaultsButtonProps {
@@ -182,7 +166,7 @@ interface VaultsButtonProps {
 export const VaultsButton = ({ active, onClick }: VaultsButtonProps) => (
   <button
     type="button"
-    className={`vaults-btn${active ? ' vaults-btn-active' : ''}`}
+    className={`toolbar-btn vaults-btn${active ? ' active' : ''}`}
     onClick={onClick}
     title={active ? 'Close vaults' : 'Manage knowledge vaults'}
     aria-pressed={active}
@@ -193,7 +177,7 @@ export const VaultsButton = ({ active, onClick }: VaultsButtonProps) => (
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="1.8"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -260,22 +244,9 @@ export const GraphToolbarActionButtons = ({
   return (
     <>
       {toolbarActions}
-      {!jobInProgress && (
-        <button
-          className="add-repo-btn"
-          onClick={onAddRepoOpen}
-          title="Add Repository"
-        >
-          <PlusIcon />
-          <span className="ot-menu-label">Add Repository</span>
-        </button>
-      )}
-      {isServerMode && onToggleVaults && (
-        <VaultsButton active={showVaults} onClick={onToggleVaults} />
-      )}
       {hasGraphData && canExport && (
         <button
-          className="export-db-btn"
+          className="toolbar-btn export-db-btn"
           title="Export database"
           disabled={exporting}
           onClick={onExportOpen}
@@ -286,24 +257,36 @@ export const GraphToolbarActionButtons = ({
           </span>
         </button>
       )}
-      <ThemeSelector />
-      <button
-        className={`chat-toggle-btn ${showChat ? 'active' : ''}`}
-        onClick={onToggleChat}
-        title="Toggle AI Chat"
-        data-testid="chat-toggle-btn"
-      >
-        <SparklesIcon />
-        <span className="ot-menu-label">AI Chat</span>
-      </button>
+      {isServerMode && onToggleVaults && (
+        <VaultsButton active={showVaults} onClick={onToggleVaults} />
+      )}
+      <ModeToggle />
       <HelpMenuButton showHelp={showHelp} onToggleHelp={onToggleHelp} />
       <button
-        className={`settings-toggle-btn ${showSettings ? 'active' : ''}`}
+        className={`toolbar-btn settings-toggle-btn ${showSettings ? 'active' : ''}`}
         onClick={onToggleSettings}
         title="Settings"
       >
         <SettingsIcon />
         <span className="ot-menu-label">Settings</span>
+      </button>
+      {!jobInProgress && (
+        <button
+          className="toolbar-pill add-repo-btn"
+          onClick={onAddRepoOpen}
+          title="Add Repository"
+        >
+          Add repository
+        </button>
+      )}
+      <button
+        className={`toolbar-pill toolbar-pill--cta chat-toggle-btn ${showChat ? 'active' : ''}`}
+        onClick={onToggleChat}
+        title="Ask about this codebase"
+        aria-pressed={showChat}
+        data-testid="chat-toggle-btn"
+      >
+        Ask
       </button>
     </>
   );

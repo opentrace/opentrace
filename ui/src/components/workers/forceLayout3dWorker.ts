@@ -27,7 +27,6 @@
 import {
   forceSimulation,
   forceLink,
-  forceManyBody,
   forceCenter,
   forceX,
   forceY,
@@ -39,6 +38,8 @@ import {
 } from 'd3-force-3d';
 
 import { modeChargeStrength, treeRelax } from './layoutChargeScale';
+
+import { fastManyBody, type FastManyBody } from './fastManyBody';
 
 interface SimNode extends SimulationNodeDatum {
   id: string;
@@ -102,6 +103,8 @@ export type Worker3DInMessage =
       pinExisting?: boolean;
     }
   | { type: 'release-pins' }
+  /** The main thread is done with a posted position buffer; reuse it. */
+  | { type: 'recycle'; buffer: Float64Array }
   | {
       type: 'update-config';
       chargeStrength?: number;
@@ -217,6 +220,16 @@ const SETTLE_ALPHA = 0.02;
 // the requested theta here rather than mutating the shared breakpoints (those
 // also feed the Pixi renderer, which we don't want to perturb).
 const FAST_BARNES_HUT_THETA = 1.5;
+/** Longest a (re)heated layout may keep moving. Tick cost grows with the graph
+ *  and shrinks with the machine, so a fixed number of ticks means seconds on
+ *  one device and minutes on another. Past this budget the simulation cools
+ *  faster, trading a little polish for a graph that holds still. */
+const SETTLE_BUDGET_MS = 9000;
+/** Fewest ticks a full cool-down may be squeezed into; below this the layout
+ *  freezes before clusters have formed. */
+const MIN_SETTLE_TICKS = 36;
+/** Longest the first layout pass may run before anything is shown. */
+const FIRST_PAINT_BUDGET_MS = 350;
 // Tree mode is a DETERMINISTIC radial mind-map: nodes are anchored to their
 // computeRadialTree() positions (root/repo at centre, folders branching out in
 // clean spokes, leaves on the rim) so it reads as an organised starburst, not a
@@ -298,9 +311,22 @@ const NEBULA_CORE_INSET = 0.14;
 
 // ─── Helpers ────────────────────────────────────────────────────────────
 
+/** Position buffers handed back by the main thread. Without reuse, a 140k-node
+ *  graph streams ~3.4 MB of fresh memory several times a second, and hundreds
+ *  of megabytes pile up between garbage collections. */
+const spareBuffers: ArrayBufferLike[] = [];
+const MAX_SPARE_BUFFERS = 2;
+
 function buildPositionBuffer(): Float64Array {
   // Stride 3 — [x,y,z]. z is 0 in 2D mode.
-  const buf = new Float64Array(simNodes.length * 3);
+  const length = simNodes.length * 3;
+  const bytes = length * Float64Array.BYTES_PER_ELEMENT;
+  let spare = spareBuffers.pop();
+  // Outgrown while indexing: allocate with headroom so the next batches fit.
+  if (spare && spare.byteLength < bytes) {
+    spare = new ArrayBuffer(Math.ceil((length * 1.25) / 3) * 24);
+  }
+  const buf = new Float64Array(spare ?? new ArrayBuffer(bytes), 0, length);
   for (let i = 0; i < simNodes.length; i++) {
     buf[i * 3] = simNodes[i].x ?? 0;
     buf[i * 3 + 1] = simNodes[i].y ?? 0;
@@ -568,7 +594,57 @@ function getLinkDeg(links: SimLink[]): Map<string, number> {
   return deg;
 }
 
+/**
+ * Keep the cool-down inside SETTLE_BUDGET_MS. After each tick, compare the time
+ * left with what the remaining ticks would cost at the measured tick rate, and
+ * raise `alphaDecay` when they don't fit. A machine that keeps up never leaves
+ * the layout's own (slower, nicer) cooling rate.
+ */
+function budgetCooling(s: Simulation<SimNode, SimLink>): void {
+  const baseDecay = s.alphaDecay();
+  let start = 0;
+  let last = 0;
+  let tickMs = 0;
+  let lastAlpha = 0;
+  s.on('tick', () => {
+    const now = performance.now();
+    const alpha = s.alpha();
+    if (start === 0 || alpha > lastAlpha) {
+      // First tick, or a reheat: restart the clock.
+      start = now;
+      tickMs = 0;
+      s.alphaDecay(baseDecay);
+    } else {
+      const dt = now - last;
+      tickMs = tickMs === 0 ? dt : tickMs * 0.7 + dt * 0.3;
+    }
+    last = now;
+    lastAlpha = alpha;
+    if (tickMs === 0 || alpha <= SETTLE_ALPHA) return;
+    const left = Math.log(SETTLE_ALPHA / alpha);
+    const affordable = (start + SETTLE_BUDGET_MS - now) / tickMs;
+    const floor = (MIN_SETTLE_TICKS * left) / Math.log(SETTLE_ALPHA);
+    const ticks = Math.max(affordable, floor, 1);
+    s.alphaDecay(Math.max(baseDecay, 1 - Math.exp(left / ticks)));
+  });
+}
+
 function buildSimulation(
+  nodes: SimNode[],
+  links: SimLink[],
+  config: {
+    chargeStrength: number;
+    linkDistance: number;
+    centerStrength?: number;
+  },
+  mode: LayoutMode,
+): Simulation<SimNode, SimLink> {
+  const s = createSimulation(nodes, links, config, mode);
+  budgetCooling(s);
+  return s;
+}
+
+function createSimulation(
   nodes: SimNode[],
   links: SimLink[],
   config: {
@@ -607,7 +683,7 @@ function buildSimulation(
       // Gentle repulsion — just enough to separate overlapping siblings
       // without fighting the anchor and fanning the tree into a ball.
       // (Scaling lives in modeChargeStrength, shared with update-config.)
-      forceManyBody()
+      fastManyBody()
         .strength(
           modeChargeStrength('tree', config.chargeStrength, nodes.length)!,
         )
@@ -634,7 +710,7 @@ function buildSimulation(
         .strength(0),
     ).force(
       'charge',
-      forceManyBody()
+      fastManyBody()
         .strength(
           modeChargeStrength('nebula', config.chargeStrength, nodes.length)!,
         )
@@ -698,7 +774,7 @@ function buildSimulation(
     const compactRadius = Math.sqrt(nodes.length) * compactConfig.radiusScale;
     s.force(
       'charge',
-      forceManyBody().strength(config.chargeStrength).theta(defaultTheta),
+      fastManyBody().strength(config.chargeStrength).theta(defaultTheta),
     )
       .force('center', forceCenter(0, 0, 0).strength(0.3))
       .force('x', forceX<SimNode>(0).strength(compactConfig.centeringStrength))
@@ -756,7 +832,7 @@ function buildSimulation(
     // petals; the community force condenses each one.
     s.force(
       'charge',
-      forceManyBody().strength(config.chargeStrength).theta(defaultTheta),
+      fastManyBody().strength(config.chargeStrength).theta(defaultTheta),
     )
       // forceCenter only re-centers the centroid (a translation) — it does NOT
       // pull nodes inward. Keep it to anchor the graph, but the user-facing
@@ -1569,7 +1645,11 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
       sim = buildSimulation(simNodes, simLinks, cachedConfig, currentMode);
       sim.stop();
       const INITIAL_TICKS = currentMode === 'compact' ? 30 : 10;
-      for (let i = 0; i < INITIAL_TICKS; i++) sim.tick();
+      const firstPaintBy = performance.now() + FIRST_PAINT_BUDGET_MS;
+      for (let i = 0; i < INITIAL_TICKS; i++) {
+        sim.tick();
+        if (performance.now() > firstPaintBy) break;
+      }
 
       const buf = buildPositionBuffer();
       (self as unknown as Worker).postMessage(
@@ -1580,6 +1660,13 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
       sim.restart();
       settled = false;
       startStreaming();
+      break;
+    }
+
+    case 'recycle': {
+      if (spareBuffers.length < MAX_SPARE_BUFFERS) {
+        spareBuffers.push(msg.buffer.buffer);
+      }
       break;
     }
 
@@ -1796,16 +1883,14 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
           simNodes.length,
         );
         if (scaled !== null) {
-          const charge = sim.force('charge') as
-            | ReturnType<typeof forceManyBody>
-            | undefined;
+          const charge = sim.force('charge') as FastManyBody | undefined;
           // Update in place to preserve the current theta (drag boost);
           // install fresh only if the mode was built without one.
           if (charge) charge.strength(scaled);
           else
             sim.force(
               'charge',
-              forceManyBody().strength(scaled).theta(defaultTheta),
+              fastManyBody().strength(scaled).theta(defaultTheta),
             );
         }
       }
@@ -2056,18 +2141,14 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
 
     case 'boost-theta': {
       if (!sim) break;
-      const charge = sim.force('charge') as
-        | ReturnType<typeof forceManyBody>
-        | undefined;
+      const charge = sim.force('charge') as FastManyBody | undefined;
       if (charge) charge.theta(dragTheta);
       break;
     }
 
     case 'reset-theta': {
       if (!sim) break;
-      const charge = sim.force('charge') as
-        | ReturnType<typeof forceManyBody>
-        | undefined;
+      const charge = sim.force('charge') as FastManyBody | undefined;
       if (charge) charge.theta(defaultTheta);
       break;
     }

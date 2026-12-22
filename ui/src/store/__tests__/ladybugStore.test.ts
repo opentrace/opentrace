@@ -146,6 +146,54 @@ describe('LadybugGraphStore traverse direction', () => {
   });
 });
 
+describe('LadybugGraphStore relationship ids', () => {
+  it('stores a derivable id empty and keeps any other id', async () => {
+    const { store, s } = makeStoreWithMockEngine();
+    await store.importBatch({
+      nodes: [
+        { id: 'f', type: 'File', name: 'f' },
+        { id: 'g', type: 'Function', name: 'g' },
+      ],
+      relationships: [
+        {
+          id: 'f->DEFINES->g',
+          type: 'DEFINES',
+          source_id: 'f',
+          target_id: 'g',
+        },
+        { id: 'custom', type: 'DEFINES', source_id: 'f', target_id: 'g' },
+      ],
+    });
+    await store.flush();
+    const [, csv] = s.engine.fsWrite.mock.calls.find(([path]: [string]) =>
+      path.startsWith('/rels_File_Function'),
+    );
+    const [, first, second] = new TextDecoder().decode(csv).split('\n');
+    expect(first).toBe('"f","g","","DEFINES","{}"');
+    expect(second).toBe('"f","g","custom","DEFINES","{}"');
+  });
+
+  it('rebuilds an empty id from the edge direction when traversing', async () => {
+    const { store, s, connQuery } = makeStoreWithMockEngine();
+    s.nodeTypeMap.set('n1', 'Function');
+    const row = { fromId: 'n1', name: '', rel_id: '', rel_type: 'CALLS' };
+    connQuery.mockImplementation((cypher: string) =>
+      Promise.resolve(
+        cypher.includes('<-[r:RELATES]-')
+          ? [{ ...row, id: 'caller' }]
+          : cypher.includes('-[r:RELATES]->')
+            ? [{ ...row, id: 'callee' }]
+            : [],
+      ),
+    );
+    const results = await store.traverse('n1', 'both', 1);
+    expect(results.map((r) => r.relationship.id).sort()).toEqual([
+      'caller->CALLS->n1',
+      'n1->CALLS->callee',
+    ]);
+  });
+});
+
 describe('LadybugGraphStore clearGraph abort behavior', () => {
   it('aborts queued query()/exec() tasks when clearGraph fires', async () => {
     const { store, s, connQuery } = makeStoreWithMockEngine();
@@ -577,6 +625,135 @@ function makeStoreWithRows(
   s.ready = Promise.resolve();
   return { store, s, connQuery };
 }
+
+describe('LadybugGraphStore large full load', () => {
+  /** 3 files defining 2 functions each; row offsets have gaps, as after a
+   *  delete. `scale` is what the count queries claim, to cross thresholds. */
+  const route =
+    (scale: number) =>
+    (cypher: string): Record<string, unknown>[] => {
+      if (cypher.includes('count(n)'))
+        return [
+          { type: 'File', cnt: 3 },
+          { type: 'Function', cnt: 6 },
+          { type: 'Class', cnt: 0 },
+        ];
+      if (cypher.includes('count(r)')) return [{ cnt: scale }];
+      const limit = Number(/LIMIT (\d+)/.exec(cypher)?.[1] ?? Infinity);
+      if (cypher.startsWith('MATCH (n:File)'))
+        return [0, 1, 2]
+          .map((i) => ({ o: i * 2, id: `f${i}`, name: `f${i}`, subtype: '' }))
+          .slice(0, limit);
+      if (cypher.startsWith('MATCH (n:Function)'))
+        return [0, 1, 2, 3, 4, 5]
+          .map((i) => ({ o: i, id: `fn${i}`, name: `fn${i}`, subtype: 'go' }))
+          .slice(0, limit);
+      if (cypher.startsWith('MATCH (a:File)-[r:RELATES]->(b:Function)'))
+        return [0, 1, 2, 3, 4, 5].map((i) => ({
+          s: Math.floor(i / 2) * 2,
+          t: i,
+          type: 'DEFINES',
+        }));
+      if (cypher.startsWith('MATCH (a:Function)-[r:RELATES]->(b:Function)'))
+        return [
+          { s: 0, t: 5, type: 'CALLS' },
+          { s: 0, t: 5, type: 'CALLS' }, // stored twice, shown once
+        ];
+      return [];
+    };
+
+  it('returns every node and edge when the limits allow', async () => {
+    const { store, connQuery } = makeStoreWithRows(route(60_000));
+    await store.setLimits(100_000, 100_000);
+    const { nodes, links } = await store.fetchGraph();
+    expect(nodes).toHaveLength(9);
+    expect(nodes.find((n) => n.id === 'fn0')).toEqual({
+      id: 'fn0',
+      name: 'fn0',
+      type: 'Function',
+      properties: { language: 'go' },
+    });
+    expect(links).toHaveLength(7);
+    expect(links).toContainEqual({
+      source: 'f2',
+      target: 'fn5',
+      label: 'DEFINES',
+    });
+    expect(links).toContainEqual({
+      source: 'fn0',
+      target: 'fn5',
+      label: 'CALLS',
+    });
+    // Node ids never go into the query text.
+    for (const [cypher] of connQuery.mock.calls) {
+      expect(cypher).not.toContain(' IN [');
+    }
+  });
+
+  it('has no limit unless one is set', async () => {
+    const { store } = makeStoreWithRows(route(60_000));
+    const { nodes, links } = await store.fetchGraph();
+    expect(nodes).toHaveLength(9);
+    expect(links).toHaveLength(7);
+  });
+
+  it('samples every type and keeps only edges between sampled nodes', async () => {
+    const { store } = makeStoreWithRows(route(60_000));
+    await store.setLimits(6, 100_000);
+    const { nodes, links } = await store.fetchGraph();
+    const ids = nodes.map((n) => n.id).sort();
+    expect(ids).toEqual(['f0', 'f1', 'f2', 'fn0', 'fn1', 'fn2']);
+    expect(links.map((l) => `${l.source}>${l.target}`).sort()).toEqual([
+      'f0>fn0',
+      'f0>fn1',
+      'f1>fn2',
+    ]);
+  });
+
+  it('stays within the edge limit', async () => {
+    const { store } = makeStoreWithRows(route(60_000));
+    await store.setLimits(100_000, 3);
+    const { nodes, links } = await store.fetchGraph();
+    expect(nodes).toHaveLength(9);
+    expect(links).toHaveLength(3);
+    expect(new Set(links).size).toBe(3);
+  });
+});
+
+describe('LadybugGraphStore broad search', () => {
+  it('finds the edges between many nodes without listing the nodes', async () => {
+    const ids = Array.from({ length: 5_000 }, (_, i) => `c${i}`);
+    const { store, s, connQuery } = makeStoreWithRows((cypher) => {
+      if (cypher.startsWith('MATCH (n:Class) RETURN n.id AS id LIMIT'))
+        return ids.map((id) => ({ id }));
+      if (cypher.startsWith('MATCH (n:Class) RETURN offset'))
+        return [...ids, 'other'].map((id, o) => ({ id, o }));
+      if (
+        cypher.startsWith('MATCH (a:Class)-[r:RELATES]->(b:Class) RETURN off')
+      )
+        return [
+          { s: 0, t: 4_999, type: 'EXTENDS' },
+          { s: 0, t: 5_000, type: 'EXTENDS' }, // 'other' isn't in the results
+        ];
+      const listed = /n\.id IN \[(.*)\]/.exec(cypher)?.[1];
+      return (listed?.split(', ') ?? []).map((quoted) => ({
+        id: quoted.slice(1, -1),
+        type: 'Class',
+        name: 'x',
+      }));
+    });
+    for (const id of [...ids, 'other']) s.nodeTypeMap.set(id, 'Class');
+
+    const { nodes, links } = await store.fetchGraph('type:class', 0);
+    expect(nodes).toHaveLength(5_000);
+    expect(links).toEqual([
+      { source: 'c0', target: 'c4999', label: 'EXTENDS' },
+    ]);
+    for (const [cypher] of connQuery.mock.calls) {
+      expect(cypher.length).toBeLessThan(50_000);
+    }
+  });
+});
 
 describe('LadybugGraphStore progressive loading', () => {
   it('fetchGraphSkeleton fetches only real skeleton types + edges among them', async () => {

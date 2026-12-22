@@ -26,7 +26,7 @@
   width: 100%;
   background: color-mix(in oklch, var(--foreground) 5%, transparent);
   color: var(--foreground);
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  border: 1px solid var(--border);
   padding: 6px 10px;
   border-radius: var(--radius);
   font: inherit;
@@ -82,7 +82,7 @@
   right: 0;
   background: var(--card);
   color: var(--card-foreground);
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  border: 1px solid var(--border);
   border-radius: calc(var(--radius) + 2px);
   box-shadow: 0 8px 24px -4px hsl(0 0% 0% / 0.3);
   padding: 4px;

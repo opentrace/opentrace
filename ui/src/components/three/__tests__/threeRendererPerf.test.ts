@@ -28,7 +28,8 @@ import { describe, expect, it } from 'vitest';
 import { OrthographicCamera, Scene } from 'three';
 
 import { ThreeRenderer, type ThreeEdge } from '../ThreeRenderer';
-import { createNodeMaterial } from '../nodeMaterial';
+import { createNodeMaterial, NODE_STATE_HOVERED } from '../nodeMaterial';
+import { QUALITY_LEVELS } from '../quality';
 import { createEdgeMaterial } from '../edgeMaterial';
 import { createCurvedEdgeMaterial } from '../curvedEdgeMaterial';
 import type { GraphLink, GraphNode } from '../../graph/types';
@@ -898,5 +899,98 @@ describe('build replay drops + restores the curved edge overlay', () => {
     // Build end: curves come back.
     r.stopBuildAnimation();
     expect(r.curvedEdgesActive).toBe(true);
+  });
+});
+
+describe('still views and hovering', () => {
+  const grown = (r: Rndr) =>
+    [...r.stateArray].flatMap((s: number, i: number) =>
+      (s & NODE_STATE_HOVERED) !== 0 ? [i] : [],
+    );
+
+  it('draws every edge when still, at every quality level', async () => {
+    const r = makeRenderer({ camera: true });
+    const nodes = Array.from({ length: 300 }, (_, i) => node(`n${i}`));
+    const links = nodes.flatMap((a, i) =>
+      nodes.slice(i + 1, i + 21).map((b) => link(a.id, b.id)),
+    );
+    await setData(r, nodes, links, new Map());
+    for (let level = 0; level < QUALITY_LEVELS.length; level++) {
+      r.quality.reset(level);
+      r.syncCurvedEdges();
+      r.applyQuality(0, true);
+      r.applyQuality(1000, false);
+      const drawn = r.curvedEdgesActive
+        ? r.curvedEdgeGeometry.instanceCount
+        : r.edgeGeometry.drawRange.count / 2;
+      expect(drawn).toBe(links.length);
+    }
+  });
+
+  it('repeats a fit made mid-layout once the layout settles', async () => {
+    const r = makeRenderer({ camera: true });
+    await setData(r, [node('a'), node('b')], []);
+    let reframes = 0;
+    r.mode3d = true;
+    r.animateReframe3D = () => reframes++;
+
+    r.zoomToFit();
+    r.setLayoutSettled(true);
+    expect(reframes).toBe(1);
+
+    // A fit of a settled graph is final.
+    r.zoomToFit();
+    r.setLayoutSettled(true);
+    expect(reframes).toBe(1);
+
+    // Focusing on nodes since then replaces it.
+    r.setLayoutSettled(false);
+    r.zoomToFit();
+    r.zoomToNodes(['a']);
+    r.setLayoutSettled(true);
+    expect(reframes).toBe(1);
+  });
+
+  it('never groups a large graph into aggregates by itself', async () => {
+    const r = makeRenderer({ camera: true });
+    const nodes = Array.from({ length: 31_000 }, (_, i) => node(`n${i}`));
+    await setData(r, nodes, [], new Map());
+    r.setCommunityData(
+      Object.fromEntries(nodes.map((n, i) => [n.id, i % 100])),
+      new Map(),
+      new Map(),
+    );
+    r.setLayoutSettled(true);
+    expect(r.superList).toHaveLength(0);
+    expect(r.nodeGeometry.drawRange.count).toBe(nodes.length);
+  });
+
+  it('grows the hovered node only where a redraw is cheap', async () => {
+    const r = makeRenderer({ camera: true });
+    await setData(r, [node('a'), node('b')], []);
+    const hovered: (string | null)[] = [];
+    r.setCallbacks({ onNodeHover: (n) => hovered.push(n?.id ?? null) });
+
+    r.stillFrameMs = 10;
+    r.setHoveredNode(0, 0, 0);
+    expect(grown(r)).toEqual([0]);
+
+    // A still frame that was only just submitted isn't a slow one.
+    r.stillFence = { sync: {}, at: Infinity };
+    r.setHoveredNode(1, 0, 0);
+    expect(grown(r)).toEqual([1]);
+    r.setHoveredNode(0, 0, 0);
+    hovered.length = 1;
+    r.stillFence = null;
+
+    // Slow GPU: tell the host, but don't redraw for it.
+    r.stillFrameMs = 400;
+    r.setHoveredNode(1, 0, 0); // one last redraw, to shrink the grown node
+    expect(grown(r)).toEqual([]);
+    r.needsRender = false;
+    r.setHoveredNode(0, 0, 0);
+    r.setHoveredNode(-1, 0, 0);
+    expect(r.needsRender).toBe(false);
+    expect(hovered).toEqual(['a', 'b', 'a', null]);
   });
 });

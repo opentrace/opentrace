@@ -14,37 +14,34 @@
  * limitations under the License.
  */
 
-/* Physics tuner panel — positioned to the left of .graph-controls */
+/* Physics tuner panel — docked bottom-right, above the graph dock */
 .physics-panel {
   position: absolute;
-  bottom: 20px;
-  /* Sit clear of the right-hand chat / help overlay when one is open — mirrors
-   * `.graph-controls`. Without the inset the panel stays pinned at 68px and the
-   * wider chat overlay (z-index 20) draws over it. */
-  right: calc(68px + var(--right-panel-inset, 0px));
+  bottom: 76px;
+  right: calc(16px + var(--right-panel-inset, 0px));
   z-index: 10;
-  width: var(--physics-panel-width, 240px);
+  width: var(--physics-panel-width, 272px);
   /* Height: auto until the user drags the top edge, then an explicit pixel
    * height. Cap at 80vh so the default content-height never overflows the
    * viewport on short screens. */
   height: var(--physics-panel-height, auto);
-  /* Clamp against the viewport, accounting for the `right: 68px` and
-   * `bottom: 20px` anchors — so a stored width/height bigger than what
+  /* Clamp against the viewport, accounting for the right and
+   * bottom anchors — so a stored width/height bigger than what
    * currently fits can't push the panel (and its top/left handles)
    * off-screen. */
-  max-width: calc(100vw - 76px - var(--right-panel-inset, 0px));
-  max-height: min(80vh, calc(100vh - 28px));
+  max-width: calc(100vw - 32px - var(--right-panel-inset, 0px));
+  max-height: calc(100dvh - 76px - 72px);
   /* Overflow stays VISIBLE on the panel root so the resize handles
    * (which sit at top:-3 / left:-3 / right:-3 / bottom:-3, outside the
    * box) aren't clipped — clipping handles also clips their pointer-event
    * target, which silently kills hover/drag. Scrolling lives on the inner
    * `.physics-panel-scroll` div instead. */
   overflow: visible;
-  background: color-mix(in oklch, var(--background) 85%, transparent);
-  backdrop-filter: blur(12px);
-  border: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
-  border-radius: calc(var(--radius) + 4px);
-  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card, 1rem);
+  box-shadow: var(--shadow-xl);
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   animation: physicsPanelIn 0.15s ease-out;
@@ -74,10 +71,8 @@
 
 .physics-panel-title {
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted-foreground);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   margin: 0;
 }
 
@@ -119,7 +114,7 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--primary);
+  background: var(--ring);
   border: 2px solid var(--background);
   cursor: pointer;
   transition: transform 0.1s;
@@ -133,7 +128,7 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--primary);
+  background: var(--ring);
   border: 2px solid var(--background);
   cursor: pointer;
 }
@@ -169,7 +164,7 @@
 }
 
 .physics-toggle-track.on {
-  background: var(--primary);
+  background: var(--ring);
   box-shadow: none;
 }
 
@@ -236,7 +231,7 @@
   gap: 4px;
   padding: 10px 6px;
   background: color-mix(in oklch, var(--card) 60%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   border-radius: calc(var(--radius) + 2px);
   color: var(--foreground);
   font-size: 0.72rem;
@@ -281,9 +276,7 @@
   border: none;
   color: var(--muted-foreground);
   font-size: 0.72rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-weight: 500;
   cursor: pointer;
   transition: color 0.15s;
 }

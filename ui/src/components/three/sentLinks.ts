@@ -24,22 +24,10 @@
  * layout worker).
  */
 
+import type { LinkCounter } from '../graph/edgeTable';
+import { endpointId } from '../graph/layoutHelpers';
 import type { GraphLink } from '../graph/types';
 import type { AppendTracker } from './appendPrefix';
-
-/** Renderer-side link identity — must match the `edgeKeySet` keys built in
- *  ThreeRenderer.buildEdges / appendLiveEdges. */
-export function renderLinkKey(link: GraphLink): string {
-  const s =
-    typeof link.source === 'string'
-      ? link.source
-      : (link.source as { id: string }).id;
-  const t =
-    typeof link.target === 'string'
-      ? link.target
-      : (link.target as { id: string }).id;
-  return `${s}-${link.label}-${t}`;
-}
 
 /** Return the links whose key is not yet in `sent`, recording them as sent.
  *  A plain set (not a multiset) suffices here because the renderer dedups
@@ -55,7 +43,7 @@ export function renderLinkKey(link: GraphLink): string {
  *  must not share one tracker across different `sent` sets. */
 export function takeUnsentRenderLinks(
   links: GraphLink[],
-  sent: Set<string>,
+  sent: LinkCounter,
   tracker?: AppendTracker<GraphLink>,
 ): GraphLink[] {
   let start = 0;
@@ -66,10 +54,12 @@ export function takeUnsentRenderLinks(
   const out: GraphLink[] = [];
   for (let i = start; i < links.length; i++) {
     const link = links[i];
-    const key = renderLinkKey(link);
-    if (sent.has(key)) continue;
-    sent.add(key);
-    out.push(link);
+    const added = sent.add(
+      endpointId(link.source),
+      endpointId(link.target),
+      link.label,
+    );
+    if (added === 1) out.push(link);
   }
   return out;
 }

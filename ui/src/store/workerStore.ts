@@ -33,6 +33,8 @@
  */
 
 import type { GraphData, GraphStats } from '@opentrace/components/utils';
+import { NO_GRAPH_LIMIT, loadGraphLimit } from '../config/graphLimits';
+import { unpackGraph, type PackedGraph } from './graphTransfer';
 import type { Embedder } from '../runner/browser/enricher/embedder/types';
 import { createLbugEngine, type LbugEngine } from './lbugEngine';
 import type {
@@ -96,6 +98,8 @@ export class WorkerGraphStore implements GraphStore {
   // this so they can't overtake source chunks that haven't been posted yet.
   // Always resolves — per-chunk errors are caught and logged in the pump.
   private pendingSource: Promise<void> = Promise.resolve();
+  // Removal of a cancelled job's half-saved repo; graph loads wait for it.
+  private discarding: Promise<void> = Promise.resolve();
 
   constructor() {
     this.worker = new Worker(new URL('./storeWorker.ts', import.meta.url), {
@@ -108,21 +112,11 @@ export class WorkerGraphStore implements GraphStore {
       for (const req of this.pending.values()) req.reject(err);
       this.pending.clear();
     };
-    // The inner store used to read these from localStorage during init, but
-    // Workers don't expose localStorage. Read them here and push them in once.
-    try {
-      const savedNodes = localStorage.getItem('ot:maxVisNodes');
-      const savedEdges = localStorage.getItem('ot:maxVisEdges');
-      if (savedNodes || savedEdges) {
-        const maxN = savedNodes ? Number(savedNodes) : 2000;
-        const maxE = savedEdges ? Number(savedEdges) : 5000;
-        if (Number.isFinite(maxN) && Number.isFinite(maxE)) {
-          void this.setLimits(maxN, maxE);
-        }
-      }
-    } catch {
-      // localStorage may be unavailable (SSR, sandboxed iframe) — limits keep
-      // their defaults in that case.
+    // Workers don't have localStorage, so pass the saved limits in from here.
+    const maxNodes = loadGraphLimit('nodes');
+    const maxEdges = loadGraphLimit('edges');
+    if (maxNodes < NO_GRAPH_LIMIT || maxEdges < NO_GRAPH_LIMIT) {
+      void this.setLimits(maxNodes, maxEdges);
     }
   }
 
@@ -132,12 +126,17 @@ export class WorkerGraphStore implements GraphStore {
     return this.nodesImportedSinceClear > 0;
   }
 
-  ensureReady(): Promise<void> {
+  async ensureReady(): Promise<void> {
+    // A new job must not start writing a repo that is still being removed.
+    await this.discarding;
     return this.call<void>('ensureReady', []);
   }
 
-  fetchGraph(query?: string, hops?: number): Promise<GraphData> {
-    return this.call<GraphData>('fetchGraph', [query, hops]);
+  async fetchGraph(query?: string, hops?: number): Promise<GraphData> {
+    await this.discarding;
+    return unpackGraph(
+      await this.call<PackedGraph>('fetchGraph', [query, hops]),
+    );
   }
 
   fetchGraphSkeleton(types: string[]): Promise<GraphData> {
@@ -168,6 +167,20 @@ export class WorkerGraphStore implements GraphStore {
     await this.pendingSource;
     await this.call<void>('clearGraph', []);
     this.nodesImportedSinceClear = 0;
+  }
+
+  discardRepo(repoId: string, stopped: Promise<number>): void {
+    this.discarding = stopped
+      .then(async (nodesWritten) => {
+        await this.deleteRepo(repoId);
+        this.nodesImportedSinceClear = Math.max(
+          0,
+          this.nodesImportedSinceClear - nodesWritten,
+        );
+      })
+      .catch((err) => {
+        console.warn(`[WorkerGraphStore] discarding ${repoId} failed:`, err);
+      });
   }
 
   async deleteRepo(repoId: string): Promise<void> {

@@ -126,6 +126,10 @@ export interface GraphStore {
    *  repoId, plus their relationships). Global nodes like Dependency survive.
    *  Optional: ServerGraphStore is read-only and omits this. */
   deleteRepo?(repoId: string): Promise<void>;
+  /** Remove what a cancelled job wrote of `repoId`, once the job has `stopped`
+   *  (resolving to the number of nodes it wrote). Graph loads and new jobs wait
+   *  for the removal. */
+  discardRepo?(repoId: string, stopped: Promise<number>): void;
   setLimits?(maxNodes: number, maxEdges: number): Promise<void>;
   /** Skip staging source for the SourceText FTS table (memory saver for large
    *  repos on constrained devices). Must be set before storeSource runs.

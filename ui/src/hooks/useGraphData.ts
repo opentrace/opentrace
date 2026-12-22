@@ -20,7 +20,9 @@ import type {
   GraphLink,
   GraphStats,
 } from '@opentrace/components/utils';
+import { LinkCounter } from '../components/graph/edgeTable';
 import type { IndexedNode, IndexedRelationship } from '../gen/agent_service';
+import { loadGraphLimit } from '../config/graphLimits';
 import { useStore } from '../store';
 
 // ─── Live-build streaming ──────────────────────────────────────────────────
@@ -35,6 +37,18 @@ import { useStore } from '../store';
 const LIVE_FLUSH_MS = 70;
 /** Max nodes revealed per flush — small = a finer, more continuous wave. */
 const LIVE_FLUSH_CHUNK = 220;
+/** Wait this many times the cost of a flush before the next (≈ 15% duty). */
+const LIVE_FLUSH_REST = 6;
+/** ...but never leave the growing graph looking stuck. */
+const LIVE_FLUSH_MAX_MS = 2500;
+
+/** Delay before the next live flush, given what the last one cost. */
+export function liveFlushDelay(lastCostMs: number): number {
+  return Math.min(
+    LIVE_FLUSH_MAX_MS,
+    Math.max(LIVE_FLUSH_MS, lastCostMs * LIVE_FLUSH_REST),
+  );
+}
 
 // ─── Progressive ("dynamic") loading ──────────────────────────────────────
 // For large browser-indexed graphs, load a structural skeleton first (fast to
@@ -99,17 +113,6 @@ function endpointId(e: string | { id: string }): string {
 
 function linkKey(l: GraphLink): string {
   return `${endpointId(l.source)}|${l.label}|${endpointId(l.target)}`;
-}
-
-/** The visualization node cap (Settings → localStorage), used as the streaming
- *  ceiling so a >cap graph stops loading at the same point one-shot would. */
-function readMaxVisNodes(): number {
-  try {
-    const v = Number(localStorage.getItem('ot:maxVisNodes'));
-    return Number.isFinite(v) && v > 0 ? v : 50000;
-  } catch {
-    return 50000;
-  }
 }
 
 export interface GraphDataState {
@@ -184,7 +187,7 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
   // reload (see endLiveStream).
   const hadPriorDataRef = useRef(false);
   const liveSeenNodes = useRef<Set<string>>(new Set());
-  const liveSeenLinks = useRef<Set<string>>(new Set());
+  const liveSeenLinks = useRef(new LinkCounter());
   const livePendNodes = useRef<GraphNode[]>([]);
   const livePendLinks = useRef<GraphLink[]>([]);
   // Edges whose endpoints haven't both arrived — held back (a dangling edge
@@ -199,6 +202,9 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
   const liveRevealedNodes = useRef<Set<string>>(new Set());
   const liveFlushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  /** Main-thread time the last flush took, ms. */
+  const liveFlushCost = useRef(0);
+
   const flushLive = useCallback(() => {
     const pn = livePendNodes.current;
     const pl = livePendLinks.current;
@@ -212,6 +218,8 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
     const chunk = Math.max(
       LIVE_FLUSH_CHUNK,
       Math.floor(liveSeenNodes.current.size * 0.05),
+      // Keep up when batches are spaced out: never fall far behind.
+      Math.floor(pn.length / 2),
     );
     const ns = pn.splice(0, chunk);
     const revealed = liveRevealedNodes.current;
@@ -232,26 +240,24 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
       nodes: ns.length ? prev.nodes.concat(ns) : prev.nodes,
       links: ls.length ? prev.links.concat(ls) : prev.links,
     }));
-    // More buffered? keep the wave going. EACH flush costs O(total nodes) on
-    // the main thread (React reconcile + the interaction provider's per-type /
-    // filtered-graph recomputes + the canvas's id-diff), so on a big graph
-    // flushing every 70ms starves the parse-worker dispatch and throughput
-    // collapses as the graph grows. Scale the interval up with graph size:
-    // small graphs stay a fine 70ms wave; huge ones (Grafana) flush ~3×/s so
-    // the main thread stays free for parsing. (The chunk grows too, so the
-    // graph still keeps up — just in fewer, larger, cheaper-per-node batches.)
+    // Showing a batch costs O(total nodes) on the main thread (React derived
+    // state + the canvas's diff), the same thread that feeds the parse workers.
+    // Measure it: this timer can't fire until React has finished with the
+    // update above. Then wait several times as long before the next one, so
+    // drawing the build never takes more than a small share of the thread
+    // however large the graph or slow the device.
+    const started = performance.now();
+    setTimeout(() => {
+      liveFlushCost.current = performance.now() - started;
+    }, 0);
     if (
       (pn.length || livePendLinks.current.length) &&
       !liveFlushTimer.current
     ) {
-      const interval = Math.min(
-        350,
-        LIVE_FLUSH_MS + liveSeenNodes.current.size * 0.005,
-      );
       liveFlushTimer.current = setTimeout(() => {
         liveFlushTimer.current = null;
         flushLive();
-      }, interval);
+      }, liveFlushDelay(liveFlushCost.current));
     }
   }, []);
 
@@ -260,11 +266,12 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
     liveActiveRef.current = true;
     hadPriorDataRef.current = store.hasData();
     liveSeenNodes.current = new Set();
-    liveSeenLinks.current = new Set();
+    liveSeenLinks.current = new LinkCounter();
     livePendNodes.current = [];
     livePendLinks.current = [];
     liveDeferredLinks.current = [];
     liveRevealedNodes.current = new Set();
+    liveFlushCost.current = 0;
     setError(null);
     setRefreshError(null);
     setGraphData({ nodes: [], links: [] });
@@ -299,9 +306,9 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
         livePendNodes.current.push(node);
       }
       for (const r of relationships) {
-        const key = `${r.sourceId}|${r.type}|${r.targetId}`;
-        if (liveSeenLinks.current.has(key)) continue;
-        liveSeenLinks.current.add(key);
+        if (liveSeenLinks.current.add(r.sourceId, r.targetId, r.type) > 1) {
+          continue;
+        }
         const link: GraphLink = {
           source: r.sourceId,
           target: r.targetId,
@@ -328,7 +335,7 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
         liveFlushTimer.current = setTimeout(() => {
           liveFlushTimer.current = null;
           flushLive();
-        }, LIVE_FLUSH_MS);
+        }, liveFlushDelay(liveFlushCost.current));
       }
     },
     [flushLive],
@@ -406,7 +413,7 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
       }
       liveDeferredLinks.current = [];
       liveSeenNodes.current = new Set();
-      liveSeenLinks.current = new Set();
+      liveSeenLinks.current = new LinkCounter();
       liveRevealedNodes.current = new Set();
       setIsStreaming(false);
     },
@@ -528,7 +535,8 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
           // buffer and flush to React state in a few LARGE batches (not per
           // page), so the renderer rebuilds a handful of times rather than once
           // per page — the key to not regressing huge graphs.
-          const cap = readMaxVisNodes();
+          // Stop streaming where a one-shot load would.
+          const cap = loadGraphLimit('nodes');
           const skelSet = new Set(skeletonTypes);
           const leafTypes = Object.keys(byType)
             .filter((t) => (byType[t] ?? 0) > 0 && !skelSet.has(t))

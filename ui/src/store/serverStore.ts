@@ -22,6 +22,7 @@
  * the server owns the data and the UI is a pure read-through client.
  */
 
+import { loadGraphLimit } from '../config/graphLimits';
 import type { GraphData, GraphStats } from '@opentrace/components/utils';
 import type {
   CountByResult,
@@ -81,31 +82,14 @@ export class ServerGraphStore implements GraphStore {
   private readonly baseUrl: string;
   private _hasData = false;
 
-  // Visualization caps threaded into /api/graph as ?maxNodes=&maxEdges=.
-  // Defaults match LadybugStore and SettingsDrawer's DEFAULT_MAX_*. The
+  // Visualization caps threaded into /api/graph as ?maxNodes=&maxEdges=. The
   // agent caps the response server-side (see serve.py:fetch_graph).
-  private maxVisNodes = 50000;
-  private maxVisEdges = 50000;
+  private maxVisNodes = loadGraphLimit('nodes');
+  private maxVisEdges = loadGraphLimit('edges');
 
   constructor(baseUrl: string) {
     // Strip trailing slash for consistent URL building
     this.baseUrl = baseUrl.replace(/\/+$/, '');
-
-    // Apply persisted visualization limits so the first fetch uses them
-    // without waiting for the user to open Settings and click Update.
-    // Mirrors LadybugStore's behavior in ensureReady().
-    try {
-      const savedNodes = localStorage.getItem('ot:maxVisNodes');
-      const savedEdges = localStorage.getItem('ot:maxVisEdges');
-      const n = savedNodes != null ? Number(savedNodes) : NaN;
-      const e = savedEdges != null ? Number(savedEdges) : NaN;
-      // Integers only — the /api/graph contract rejects non-integer caps,
-      // so a persisted decimal would make every fetch 400.
-      if (Number.isInteger(n) && n > 0) this.maxVisNodes = n;
-      if (Number.isInteger(e) && e > 0) this.maxVisEdges = e;
-    } catch {
-      /* localStorage unavailable (SSR, restricted browser) — keep defaults */
-    }
   }
 
   // ---- Helpers --------------------------------------------------------

@@ -149,13 +149,19 @@ export function editDistance(a: string, b: string, maxDist = 2): number {
 
 // ---- BM25 Index ----
 
+/** One token and the documents containing it. */
+interface Posting {
+  token: string;
+  docs: Set<string>;
+}
+
+/** What the index remembers about a document. There is one per graph node, so
+ *  it only points at the shared postings. `tokenize` returns distinct tokens,
+ *  so a term's frequency in a document is always 1 and isn't stored. */
 interface DocEntry {
-  /** Token frequencies for this document, per field. */
-  termFreqs: Map<string, number>;
-  /** Total token count. */
-  length: number;
-  /** Per-field token frequencies (for field boosting). */
-  fieldFreqs?: Map<string, Map<string, number>>;
+  terms: Posting[];
+  /** Terms that also appear in a field weighted above 1. */
+  boosts?: { weight: number; terms: Posting[] }[];
 }
 
 export interface BM25Result {
@@ -179,8 +185,7 @@ const FUZZY_PENALTY = 0.6;
 
 export class BM25Index {
   private docs = new Map<string, DocEntry>();
-  /** token → set of doc IDs containing that token */
-  private invertedIndex = new Map<string, Set<string>>();
+  private invertedIndex = new Map<string, Posting>();
   /** Sorted token list for efficient prefix scanning. Rebuilt lazily. */
   private sortedTokens: string[] = [];
   private sortedTokensDirty = true;
@@ -222,38 +227,33 @@ export class BM25Index {
       this.removeDocument(id);
     }
 
-    const tokens = tokenize(text);
-    const termFreqs = new Map<string, number>();
-
-    for (const token of tokens) {
-      termFreqs.set(token, (termFreqs.get(token) ?? 0) + 1);
-
+    const terms: Posting[] = [];
+    for (const token of tokenize(text)) {
       let posting = this.invertedIndex.get(token);
       if (!posting) {
-        posting = new Set();
+        posting = { token, docs: new Set() };
         this.invertedIndex.set(token, posting);
         this.sortedTokensDirty = true;
       }
-      posting.add(id);
+      posting.docs.add(id);
+      terms.push(posting);
     }
 
-    // Build per-field frequencies for field boosting
-    let fieldFreqs: Map<string, Map<string, number>> | undefined;
-    if (fields && Object.keys(this.fieldWeights).length > 0) {
-      fieldFreqs = new Map();
-      for (const [field, value] of Object.entries(fields)) {
-        if (!value) continue;
-        const fieldTokens = tokenize(value);
-        const freqs = new Map<string, number>();
-        for (const token of fieldTokens) {
-          freqs.set(token, (freqs.get(token) ?? 0) + 1);
-        }
-        fieldFreqs.set(field, freqs);
-      }
+    // Which terms get a boost: those that also appear in a weighted field. A
+    // field token that isn't in the text has no posting, so it can't match.
+    let boosts: DocEntry['boosts'];
+    for (const [field, value] of Object.entries(fields ?? {})) {
+      const weight = this.fieldWeights[field] ?? 1;
+      if (!value || weight <= 1) continue;
+      const inField = new Set(tokenize(value));
+      (boosts ??= []).push({
+        weight,
+        terms: terms.filter((t) => inField.has(t.token)),
+      });
     }
 
-    this.docs.set(id, { termFreqs, length: tokens.length, fieldFreqs });
-    this.totalLength += tokens.length;
+    this.docs.set(id, { terms, boosts });
+    this.totalLength += terms.length;
   }
 
   /** Remove a document from the index. */
@@ -261,18 +261,15 @@ export class BM25Index {
     const doc = this.docs.get(id);
     if (!doc) return false;
 
-    for (const token of doc.termFreqs.keys()) {
-      const posting = this.invertedIndex.get(token);
-      if (posting) {
-        posting.delete(id);
-        if (posting.size === 0) {
-          this.invertedIndex.delete(token);
-          this.sortedTokensDirty = true;
-        }
+    for (const posting of doc.terms) {
+      posting.docs.delete(id);
+      if (posting.docs.size === 0) {
+        this.invertedIndex.delete(posting.token);
+        this.sortedTokensDirty = true;
       }
     }
 
-    this.totalLength -= doc.length;
+    this.totalLength -= doc.terms.length;
     this.docs.delete(id);
     return true;
   }
@@ -287,31 +284,26 @@ export class BM25Index {
 
     const avgdl = this.totalLength / N;
     const scores = new Map<string, number>();
-    const hasFieldWeights = Object.keys(this.fieldWeights).length > 0;
 
     for (const term of queryTokens) {
       // Exact match first, then prefix expansion, then fuzzy expansion
       const postings = this.getPostings(term);
 
-      for (const [token, posting, matchPenalty] of postings) {
-        const df = posting.size;
+      for (const [posting, matchPenalty] of postings) {
+        const df = posting.docs.size;
         // IDF with smoothing to avoid negative scores
         const idf = Math.log((N - df + 0.5) / (df + 0.5) + 1);
 
-        for (const docId of posting) {
+        for (const docId of posting.docs) {
           const doc = this.docs.get(docId)!;
-          const tf = doc.termFreqs.get(token) ?? 0;
-          const norm = 1 - this.b + this.b * (doc.length / avgdl);
-          const tfScore = (tf * (this.k1 + 1)) / (tf + this.k1 * norm);
+          const norm = 1 - this.b + this.b * (doc.terms.length / avgdl);
+          const tfScore = (this.k1 + 1) / (1 + this.k1 * norm);
 
           // Field boosting: if the token appears in a high-weight field, boost the score
           let fieldBoost = 1.0;
-          if (hasFieldWeights && doc.fieldFreqs) {
-            for (const [field, freqs] of doc.fieldFreqs) {
-              if (freqs.has(token)) {
-                const weight = this.fieldWeights[field] ?? 1.0;
-                if (weight > fieldBoost) fieldBoost = weight;
-              }
+          for (const { weight, terms } of doc.boosts ?? []) {
+            if (weight > fieldBoost && terms.includes(posting)) {
+              fieldBoost = weight;
             }
           }
 
@@ -331,22 +323,22 @@ export class BM25Index {
   }
 
   /**
-   * Get posting lists for a term. Returns [token, postings, penalty] tuples.
+   * Get posting lists for a term. Returns [posting, penalty] pairs.
    *
    * Resolution order:
    * 1. Exact match (penalty 1.0)
    * 2. Prefix expansion (penalty 0.8) — "sqlite" → "sqlite3"
    * 3. Fuzzy expansion (penalty 0.6) — "licnese" → "license"
    */
-  private getPostings(term: string): Array<[string, Set<string>, number]> {
+  private getPostings(term: string): Array<[Posting, number]> {
     // Exact match — fast path
     const exact = this.invertedIndex.get(term);
-    if (exact) return [[term, exact, 1.0]];
+    if (exact) return [[exact, 1.0]];
 
     // Prefix expansion — only for terms ≥ 3 chars to avoid overly broad matches
     if (term.length >= 3) {
       this.ensureSortedTokens();
-      const prefixResults: Array<[string, Set<string>, number]> = [];
+      const prefixResults: Array<[Posting, number]> = [];
 
       // Binary search to find the first token ≥ term
       let lo = 0;
@@ -367,7 +359,7 @@ export class BM25Index {
         const token = this.sortedTokens[i];
         if (!token.startsWith(term)) break;
         const posting = this.invertedIndex.get(token);
-        if (posting) prefixResults.push([token, posting, 0.8]);
+        if (posting) prefixResults.push([posting, 0.8]);
       }
 
       if (prefixResults.length > 0) return prefixResults;
@@ -376,7 +368,7 @@ export class BM25Index {
     // Fuzzy expansion — only for terms ≥ 4 chars (short terms produce too many false matches)
     if (this.fuzzyMaxDist > 0 && term.length >= 4) {
       this.ensureSortedTokens();
-      const fuzzyResults: Array<[string, Set<string>, number]> = [];
+      const fuzzyResults: Array<[Posting, number]> = [];
 
       for (const token of this.sortedTokens) {
         if (fuzzyResults.length >= MAX_FUZZY_EXPANSIONS) break;
@@ -385,7 +377,7 @@ export class BM25Index {
         const dist = editDistance(term, token, this.fuzzyMaxDist);
         if (dist > 0 && dist <= this.fuzzyMaxDist) {
           const posting = this.invertedIndex.get(token);
-          if (posting) fuzzyResults.push([token, posting, FUZZY_PENALTY]);
+          if (posting) fuzzyResults.push([posting, FUZZY_PENALTY]);
         }
       }
 

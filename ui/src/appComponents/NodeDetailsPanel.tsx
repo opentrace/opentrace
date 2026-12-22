@@ -19,7 +19,7 @@ import type { SelectedNode } from '@opentrace/components/utils';
 import { getNodeColor, getLinkColor } from '@opentrace/components/utils';
 import type { NodeSourceResponse } from '../store/types';
 import { IMAGE_MIME_TYPES } from '../runner/browser/loader/constants';
-import { Highlight, themes } from 'prism-react-renderer';
+import { themes } from 'prism-react-renderer';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { markdownComponents } from '@opentrace/components/chat';
@@ -29,6 +29,7 @@ import {
   BitbucketIcon,
   AzureDevOpsIcon,
 } from './providerIcons';
+import SourceCode from './SourceCode';
 import './NodeDetailsPanel.css';
 
 /** Node types whose source/body can be fetched and displayed. KnowledgeDoc is a
@@ -369,40 +370,11 @@ export default function NodeDetailsPanel({
                       </div>
                     ) : (
                       <div className="source-viewer">
-                        <Highlight
+                        <SourceCode
                           theme={prismTheme}
                           code={rawXml}
                           language="markup"
-                        >
-                          {({ tokens, getLineProps, getTokenProps, style }) => (
-                            <pre className="source-code" style={style}>
-                              <code>
-                                {tokens.map((line, i) => {
-                                  const lineProps = getLineProps({ line });
-                                  return (
-                                    <div
-                                      {...lineProps}
-                                      key={i}
-                                      className="source-line"
-                                    >
-                                      <span className="line-number">
-                                        {i + 1}
-                                      </span>
-                                      <span className="line-content">
-                                        {line.map((token, j) => (
-                                          <span
-                                            key={j}
-                                            {...getTokenProps({ token })}
-                                          />
-                                        ))}
-                                      </span>
-                                    </div>
-                                  );
-                                })}
-                              </code>
-                            </pre>
-                          )}
-                        </Highlight>
+                        />
                       </div>
                     )}
                   </div>
@@ -446,40 +418,11 @@ export default function NodeDetailsPanel({
                       </div>
                     ) : (
                       <div className="source-viewer">
-                        <Highlight
+                        <SourceCode
                           theme={prismTheme}
                           code={nodeSource.content}
                           language="markdown"
-                        >
-                          {({ tokens, getLineProps, getTokenProps, style }) => (
-                            <pre className="source-code" style={style}>
-                              <code>
-                                {tokens.map((line, i) => {
-                                  const lineProps = getLineProps({ line });
-                                  return (
-                                    <div
-                                      {...lineProps}
-                                      key={i}
-                                      className="source-line"
-                                    >
-                                      <span className="line-number">
-                                        {i + 1}
-                                      </span>
-                                      <span className="line-content">
-                                        {line.map((token, j) => (
-                                          <span
-                                            key={j}
-                                            {...getTokenProps({ token })}
-                                          />
-                                        ))}
-                                      </span>
-                                    </div>
-                                  );
-                                })}
-                              </code>
-                            </pre>
-                          )}
-                        </Highlight>
+                        />
                       </div>
                     )}
                   </div>
@@ -514,39 +457,12 @@ export default function NodeDetailsPanel({
                       of {nodeSource.line_count}
                     </div>
                   ) : null}
-                  <Highlight
+                  <SourceCode
                     theme={prismTheme}
                     code={nodeSource.content}
                     language={detectLanguage(nodeSource)}
-                  >
-                    {({ tokens, getLineProps, getTokenProps, style }) => (
-                      <pre className="source-code" style={style}>
-                        <code>
-                          {tokens.map((line, i) => {
-                            const lineNum = (nodeSource.start_line || 1) + i;
-                            const lineProps = getLineProps({ line });
-                            return (
-                              <div
-                                {...lineProps}
-                                key={i}
-                                className="source-line"
-                              >
-                                <span className="line-number">{lineNum}</span>
-                                <span className="line-content">
-                                  {line.map((token, j) => (
-                                    <span
-                                      key={j}
-                                      {...getTokenProps({ token })}
-                                    />
-                                  ))}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </code>
-                      </pre>
-                    )}
-                  </Highlight>
+                    firstLine={nodeSource.start_line || 1}
+                  />
                 </div>
               );
             })()}

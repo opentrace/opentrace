@@ -15,7 +15,15 @@
  */
 
 import type { GraphCanvasHandle } from '@opentrace/components';
-import { type Dispatch, type RefObject, type SetStateAction } from 'react';
+import {
+  type Dispatch,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 type LayoutMode = 'spread' | 'compact' | 'tree' | 'onion';
 
@@ -106,6 +114,14 @@ const ZoomToFitIcon = () => (
     <polyline points="9 21 3 21 3 15" />
     <line x1="21" y1="3" x2="14" y2="10" />
     <line x1="3" y1="21" x2="10" y2="14" />
+  </svg>
+);
+
+const MoreIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+    <circle cx="5" cy="12" r="1.8" />
+    <circle cx="12" cy="12" r="1.8" />
+    <circle cx="19" cy="12" r="1.8" />
   </svg>
 );
 
@@ -259,7 +275,33 @@ interface GraphControlsBarProps {
   onUserAdjust?: () => void;
 }
 
-/** Bottom-right control bar with mobile toggle and zoom/layout/3D buttons. */
+/** One row of the dock's "More" menu. `checked` renders a toggle state. */
+const MenuRow = ({
+  icon,
+  label,
+  checked,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  checked?: boolean;
+  onClick: () => void;
+}) => (
+  <button
+    type="button"
+    className="graph-menu-item"
+    role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+    aria-checked={checked}
+    onClick={onClick}
+  >
+    {icon}
+    <span>{label}</span>
+    {checked && <span className="graph-menu-check" aria-hidden />}
+  </button>
+);
+
+/** Zoom, fit and tuning controls, with the less common actions in a labelled
+ *  menu. Rendered inside the graph dock. */
 export const GraphControlsBar = ({
   canvasRef,
   graphFullscreen,
@@ -277,13 +319,58 @@ export const GraphControlsBar = ({
   onResetGraph,
   onUserAdjust,
 }: GraphControlsBarProps) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  /** Run a menu action, then close the menu. */
+  const run = (fn: () => void) => {
+    fn();
+    setMenuOpen(false);
+  };
+
+  const nextLayout =
+    LAYOUT_CYCLE[(LAYOUT_CYCLE.indexOf(layoutMode) + 1) % LAYOUT_CYCLE.length];
+
   return (
     <div className="graph-controls">
-      {onToggleGraphFullscreen && (
+      <button
+        className="graph-control-btn graph-control-btn--wide-only"
+        onClick={() => canvasRef.current?.zoomIn()}
+        title="Zoom in"
+        aria-label="Zoom in"
+      >
+        <PlusIcon />
+      </button>
+      <button
+        className="graph-control-btn graph-control-btn--wide-only"
+        onClick={() => canvasRef.current?.zoomOut()}
+        title="Zoom out"
+        aria-label="Zoom out"
+      >
+        <MinusIcon />
+      </button>
+      {onToggleGraphFullscreen ? (
         <button
-          className={`graph-control-btn graph-controls-fullscreen${graphFullscreen ? ' graph-control-btn--active' : ''}`}
+          className="graph-control-btn"
           onClick={onToggleGraphFullscreen}
           title={graphFullscreen ? 'Exit fullscreen' : 'Fullscreen graph'}
+          aria-label={graphFullscreen ? 'Exit fullscreen' : 'Fullscreen graph'}
         >
           <svg
             width="16"
@@ -298,113 +385,108 @@ export const GraphControlsBar = ({
             {graphFullscreen ? <FullscreenExitIcon /> : <FullscreenEnterIcon />}
           </svg>
         </button>
-      )}
-
-      <div className="graph-controls-items graph-controls-items--open">
-        <button
-          className={`graph-control-btn${zoomOnSelect ? ' graph-control-btn--active' : ''}`}
-          onClick={() => setZoomOnSelect((z) => !z)}
-          title={
-            zoomOnSelect
-              ? 'Zoom to node on click (on)'
-              : 'Zoom to node on click (off)'
-          }
-        >
-          <SearchIcon withCross={zoomOnSelect} />
-        </button>
-
-        <button
-          className="graph-control-btn"
-          onClick={() => canvasRef.current?.zoomIn()}
-          title="Zoom in"
-        >
-          <PlusIcon />
-        </button>
-
-        <button
-          className="graph-control-btn"
-          onClick={() => canvasRef.current?.zoomOut()}
-          title="Zoom out"
-        >
-          <MinusIcon />
-        </button>
-
+      ) : (
         <button
           className="graph-control-btn"
           onClick={() => canvasRef.current?.resetCamera()}
           title="Zoom to fit"
+          aria-label="Zoom to fit"
         >
           <ZoomToFitIcon />
         </button>
+      )}
+      <button
+        ref={physicsTriggerRef}
+        className={`graph-control-btn graph-control-btn--wide-only${showPhysicsPanel ? ' graph-control-btn--active' : ''}`}
+        onClick={() => setShowPhysicsPanel((v) => !v)}
+        title="Graph settings"
+        aria-label="Graph settings"
+        aria-expanded={showPhysicsPanel}
+      >
+        <PhysicsIcon />
+      </button>
 
+      <div className="graph-menu-wrap" ref={menuRef}>
         <button
-          className="graph-control-btn"
-          onClick={() => {
-            if (onResetGraph) {
-              onResetGraph();
-            } else {
-              // Default: reheat physics so the layout reflows from current
-              // positions, then re-fit the view.
-              canvasRef.current?.reheat?.();
-              canvasRef.current?.resetCamera();
-            }
-          }}
-          title="Reset graph"
+          className={`graph-control-btn${menuOpen ? ' graph-control-btn--active' : ''}`}
+          onClick={() => setMenuOpen((v) => !v)}
+          title="More graph actions"
+          aria-label="More graph actions"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
         >
-          <ResetIcon />
+          <MoreIcon />
         </button>
-
-        {onReplayBuild && (
-          <button
-            className="graph-control-btn"
-            onClick={onReplayBuild}
-            title="Replay build animation"
-          >
-            <BuildAnimIcon />
-          </button>
+        {menuOpen && (
+          <div className="graph-menu" role="menu">
+            {onToggleGraphFullscreen && (
+              <>
+                <MenuRow
+                  icon={<ZoomToFitIcon />}
+                  label="Zoom to fit"
+                  onClick={() => run(() => canvasRef.current?.resetCamera())}
+                />
+                <MenuRow
+                  icon={<PhysicsIcon />}
+                  label="Graph settings"
+                  onClick={() => run(() => setShowPhysicsPanel((v) => !v))}
+                />
+              </>
+            )}
+            <MenuRow
+              icon={<DimensionIcon is3d={mode3d} />}
+              label={mode3d ? 'Switch to 2D' : 'Switch to 3D'}
+              onClick={() =>
+                run(() => {
+                  const next = !mode3d;
+                  onUserAdjust?.();
+                  setMode3d(next);
+                  canvasRef.current?.set3DMode?.(next);
+                })
+              }
+            />
+            <MenuRow
+              icon={<LayoutIcon compact={nextLayout === 'compact'} />}
+              label={`Switch to ${nextLayout} layout`}
+              onClick={() =>
+                run(() => {
+                  onUserAdjust?.();
+                  setLayoutMode(nextLayout);
+                  canvasRef.current?.setLayoutMode?.(nextLayout);
+                })
+              }
+            />
+            <MenuRow
+              icon={<SearchIcon withCross />}
+              label="Zoom to a node when selected"
+              checked={zoomOnSelect}
+              onClick={() => run(() => setZoomOnSelect((z) => !z))}
+            />
+            {onReplayBuild && (
+              <MenuRow
+                icon={<BuildAnimIcon />}
+                label="Replay build animation"
+                onClick={() => run(onReplayBuild)}
+              />
+            )}
+            <MenuRow
+              icon={<ResetIcon />}
+              label="Reset graph"
+              onClick={() =>
+                run(() => {
+                  if (onResetGraph) {
+                    onResetGraph();
+                  } else {
+                    // Default: reheat physics so the layout reflows from current
+                    // positions, then re-fit the view.
+                    canvasRef.current?.reheat?.();
+                    canvasRef.current?.resetCamera();
+                  }
+                })
+              }
+            />
+          </div>
         )}
-
-        <button
-          ref={physicsTriggerRef}
-          className={`graph-control-btn${showPhysicsPanel ? ' graph-control-btn--active' : ''}`}
-          onClick={() => setShowPhysicsPanel((v) => !v)}
-          title="Physics tuner"
-        >
-          <PhysicsIcon />
-        </button>
-
-        <button
-          className={`graph-control-btn${layoutMode !== 'tree' ? ' graph-control-btn--active' : ''}`}
-          onClick={() => {
-            const next =
-              LAYOUT_CYCLE[
-                (LAYOUT_CYCLE.indexOf(layoutMode) + 1) % LAYOUT_CYCLE.length
-              ];
-            onUserAdjust?.();
-            setLayoutMode(next);
-            canvasRef.current?.setLayoutMode?.(next);
-          }}
-          title={`Layout: ${layoutMode} — switch to ${
-            LAYOUT_CYCLE[
-              (LAYOUT_CYCLE.indexOf(layoutMode) + 1) % LAYOUT_CYCLE.length
-            ]
-          }`}
-        >
-          <LayoutIcon compact={layoutMode === 'compact'} />
-        </button>
-
-        <button
-          className={`graph-control-btn${mode3d ? ' graph-control-btn--active' : ''}`}
-          onClick={() => {
-            const next = !mode3d;
-            onUserAdjust?.();
-            setMode3d(next);
-            canvasRef.current?.set3DMode?.(next);
-          }}
-          title={mode3d ? 'Switch to 2D' : 'Switch to 3D'}
-        >
-          <DimensionIcon is3d={mode3d} />
-        </button>
       </div>
     </div>
   );

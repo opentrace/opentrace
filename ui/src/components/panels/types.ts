@@ -73,6 +73,7 @@ export interface GraphBadgeProps {
   totalNodes?: number;
   /** Total edge count from the API (shown in parentheses). */
   totalEdges?: number;
+  className?: string;
 }
 
 // ─── GraphToolbar types ─────────────────────────────────────────────

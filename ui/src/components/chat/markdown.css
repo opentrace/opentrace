@@ -63,7 +63,7 @@
 .message-content .markdown-body h6 {
   margin-top: 1em;
   margin-bottom: 0.5em;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.25;
   color: var(--foreground);
 }
@@ -104,7 +104,7 @@
 
 /* Links */
 .message-content .markdown-body a {
-  color: var(--primary);
+  color: var(--link, var(--ring));
   text-decoration: none;
 }
 
@@ -114,7 +114,7 @@
 
 /* Bold / Italic */
 .message-content .markdown-body strong {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
 }
 
@@ -135,7 +135,7 @@
   font-size: 0.8em;
   line-height: 1.5;
   background: color-mix(in oklch, var(--background) 80%, black);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
 }
 
@@ -200,12 +200,12 @@
 .message-content .markdown-body th,
 .message-content .markdown-body td {
   padding: 0.35em 0.6em;
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  border: 1px solid var(--border);
   text-align: left;
 }
 
 .message-content .markdown-body th {
-  font-weight: 600;
+  font-weight: 500;
   background: color-mix(in oklch, var(--accent) 40%, transparent);
 }
 

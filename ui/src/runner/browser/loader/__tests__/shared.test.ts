@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 
+import { zipSync } from 'fflate';
 import { describe, it, expect } from 'vitest';
 import {
   isExcludedDir,
   detectZipPrefix,
   isBinaryData,
   runWithConcurrency,
+  extractFilesFromArchive,
   extractFilesFromZip,
 } from '../shared';
 
@@ -119,6 +121,39 @@ describe('runWithConcurrency', () => {
     await expect(
       runWithConcurrency([1, 2, 3], 2, async () => {}),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('extractFilesFromArchive', () => {
+  it('returns exactly what unpacking everything at once returns', async () => {
+    const text = (n: number, c: string) =>
+      new TextEncoder().encode(c.repeat(n));
+    // Incompressible sizes don't matter; the batches split on inflated size.
+    const entries: Record<string, Uint8Array> = {
+      'p/': new Uint8Array(),
+      'p/src/': new Uint8Array(),
+      'p/src/a.ts': text(10, 'a'),
+      'p/node_modules/x.js': text(10, 'x'),
+      'p/logo.png': new Uint8Array([0, 1, 2]),
+      'p/icon.svg': text(5, 's'),
+      'p/data.bin': new Uint8Array([0, 0]),
+      'p/nul.txt': new Uint8Array([65, 0, 66]),
+      'p/huge.txt': text(1_000_001, 'h'),
+    };
+    // Enough bulk to need several batches.
+    for (let i = 0; i < 40; i++) entries[`p/big/${i}.txt`] = text(900_000, 'b');
+    const progress: number[] = [];
+    const files = await extractFilesFromArchive(zipSync(entries), (e) => {
+      progress.push(e.current);
+      expect(e.total).toBe(47);
+    });
+    expect(files).toEqual(extractFilesFromZip(entries));
+    expect(files.map((f) => f.path).slice(0, 3)).toEqual([
+      'src/a.ts',
+      'logo.png',
+      'icon.svg',
+    ]);
+    expect(progress.at(-1)).toBe(files.length);
   });
 });
 

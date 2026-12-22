@@ -33,7 +33,9 @@
  */
 
 import {
+  Color,
   ShaderMaterial,
+  Vector2,
   AdditiveBlending,
   NormalBlending,
   type Texture,
@@ -44,6 +46,7 @@ export const NODE_STATE_VISIBLE = 1; // bit 0 — node is visible at all
 export const NODE_STATE_HIGHLIGHTED = 2; // bit 1 — part of the active highlight set
 export const NODE_STATE_DIMMED = 4; // bit 2 — dimmed by another node's highlight
 export const NODE_STATE_HOVERED = 8; // bit 3 — under the cursor (grows slightly)
+export const NODE_STATE_SELECTED = 16; // bit 4 — the selected node (selection color)
 
 /** Size multiplier for the node under the cursor. */
 export const NODE_HOVER_SCALE = 1.3;
@@ -61,6 +64,11 @@ const VERTEX_SHADER = /* glsl */ `
   uniform float uHlAlpha;     // alpha for highlighted nodes
   uniform float uDimScale;    // multiplier for dimmed nodes
   uniform float uDimAlpha;    // alpha for dimmed nodes
+  uniform float uHaloPass;    // 0 bodies, 1 highlight halo, 2 ambient glow
+  uniform vec3 uSelectedColor;
+  uniform vec3 uFadeColor;    // canvas background
+  uniform vec2 uFadeRange;    // view depth where fading starts / ends (3D)
+  uniform float uFadeAmount;  // 0 = off
 
   varying vec3 vColor;
   varying float vAlpha;
@@ -73,8 +81,10 @@ const VERTEX_SHADER = /* glsl */ `
     bool highlighted = (state & 2) == 2;
     bool dimmed = (state & 4) == 4;
     bool hovered = (state & 8) == 8;
+    bool selected = (state & 16) == 16;
+    bool ambientGlow = uHaloPass > 1.5;
 
-    vColor = aColor;
+    vColor = selected ? uSelectedColor : aColor;
     // Highlighted nodes (chat traversal / search / selection) render as a
     // bright core + soft halo in the fragment shader.
     vGlow = highlighted ? 1.0 : 0.0;
@@ -90,6 +100,14 @@ const VERTEX_SHADER = /* glsl */ `
 
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
+
+    // Far nodes sink toward the background, which is what makes the cloud read
+    // as a volume. Mixing the color keeps bodies opaque (no sorting needed).
+    float fade = uPerspective > 0.5 && !highlighted
+      ? uFadeAmount * smoothstep(uFadeRange.x, uFadeRange.y, -mv.z)
+      : 0.0;
+    if (ambientGlow) vAlpha *= 1.0 - fade;
+    else vColor = mix(vColor, uFadeColor, fade);
 
     float base = aSize * sizeMul;
     // Diameter in device pixels.
@@ -125,8 +143,14 @@ const VERTEX_SHADER = /* glsl */ `
     // GL/ANGLE backends still rasterize a 1px fragment for a zero-size point —
     // so we also flag vCull and discard in the fragment shader.
     bool cull = !(visible && base > 0.01);
+    // The ambient glow belongs to resting nodes: highlighted ones have their
+    // own halo and dimmed ones should recede.
+    if (ambientGlow && (highlighted || dimmed)) cull = true;
     vCull = cull ? 1.0 : 0.0;
-    gl_PointSize = cull ? 0.0 : clamp(screenPx, 1.0, 128.0);
+    float px = clamp(screenPx, 1.0, 128.0);
+    // The selected node stays findable however far out the view is.
+    if (selected) px = max(px * 1.25, 15.0 * uPixelRatio);
+    gl_PointSize = cull ? 0.0 : (ambientGlow ? clamp(px * 5.0, 22.0 * uPixelRatio, 220.0) : px);
   }
 `;
 
@@ -134,6 +158,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uTexture;
   uniform float uUseTexture;
   uniform float uHaloPass;
+  uniform float uGlowStrength;
 
   varying vec3 vColor;
   varying float vAlpha;
@@ -145,6 +170,12 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec2 c = gl_PointCoord - vec2(0.5);
     float d = dot(c, c); // squared distance from center, [0, 0.5] inside disc
     if (d > 0.25) discard;
+    if (uHaloPass > 1.5) {
+      // Ambient glow: a soft falloff with no core (the body draws on top).
+      float g = 1.0 - d * 4.0;
+      gl_FragColor = vec4(vColor, g * g * uGlowStrength * vAlpha);
+      return;
+    }
     // Anti-aliased edge over the outer ~4% of the radius.
     float alpha = smoothstep(0.25, 0.2304, d) * vAlpha;
     vec3 color = vColor;
@@ -196,6 +227,11 @@ export interface NodeMaterialUniforms {
   uTexture: { value: Texture | null };
   uUseTexture: { value: number };
   uHaloPass: { value: number };
+  uSelectedColor: { value: Color };
+  uFadeColor: { value: Color };
+  uFadeRange: { value: Vector2 };
+  uFadeAmount: { value: number };
+  uGlowStrength: { value: number };
 }
 
 export function createNodeMaterial(
@@ -209,9 +245,12 @@ export function createNodeMaterial(
      *  edges so the translucent glow blends over them instead of depth-killing
      *  them (the "dark ring over edges" bug). */
     haloPass?: boolean;
+    /** Soft glow behind the biggest resting nodes: no depth write, drawn
+     *  before the bodies. */
+    ambientGlow?: boolean;
   },
 ): ShaderMaterial {
-  const haloPass = opts.haloPass ?? false;
+  const haloPass = opts.haloPass ?? opts.ambientGlow ?? false;
   return new ShaderMaterial({
     uniforms: {
       uZoom: { value: 1 },
@@ -224,7 +263,12 @@ export function createNodeMaterial(
       uDimAlpha: { value: opts.dimAlpha },
       uTexture: { value: null },
       uUseTexture: { value: 0 },
-      uHaloPass: { value: haloPass ? 1 : 0 },
+      uHaloPass: { value: opts.ambientGlow ? 2 : haloPass ? 1 : 0 },
+      uSelectedColor: { value: new Color() },
+      uFadeColor: { value: new Color() },
+      uFadeRange: { value: new Vector2(0, 1) },
+      uFadeAmount: { value: 0 },
+      uGlowStrength: { value: 0.3 },
     } satisfies NodeMaterialUniforms,
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
@@ -268,6 +312,7 @@ const PICK_VERTEX_SHADER = /* glsl */ `
     bool highlighted = (state & 2) == 2;
     bool dimmed = (state & 4) == 4;
     bool hovered = (state & 8) == 8;
+    bool selected = (state & 16) == 16;
     vPick = aPickColor;
 
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
@@ -297,7 +342,9 @@ const PICK_VERTEX_SHADER = /* glsl */ `
     // and discard in the fragment so a zero-size point can't leave a pick pixel.
     bool cull = !(visible && base > 0.01);
     vCull = cull ? 1.0 : 0.0;
-    gl_PointSize = cull ? 0.0 : clamp(screenPx, 1.0, 128.0);
+    float px = clamp(screenPx, 1.0, 128.0);
+    if (selected) px = max(px * 1.25, 15.0 * uPixelRatio);
+    gl_PointSize = cull ? 0.0 : px;
   }
 `;
 

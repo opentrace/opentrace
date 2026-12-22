@@ -72,6 +72,7 @@ export const GRAPH_SETTING_DEFAULTS = {
   // Gentle perpetual node drift after the layout settles. Off by default; users
   // can enable it (and it auto-eases on very large graphs).
   ambientMotion: false,
+  edgePulses: true,
 };
 
 /** Shape of {@link GRAPH_SETTING_DEFAULTS}. */

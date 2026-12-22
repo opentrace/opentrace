@@ -87,6 +87,8 @@ interface PhysicsPanelContainerProps {
   setEdgeOpacity: Dispatch<SetStateAction<number>>;
   ambientMotion: boolean;
   setAmbientMotion: Dispatch<SetStateAction<boolean>>;
+  edgePulses?: boolean;
+  setEdgePulses?: Dispatch<SetStateAction<boolean>>;
 }
 
 /** Wires PhysicsPanel state changes to the canvas's imperative API. */
@@ -140,6 +142,8 @@ export const PhysicsPanelContainer = ({
   setEdgeOpacity,
   ambientMotion,
   setAmbientMotion,
+  edgePulses,
+  setEdgePulses,
 }: PhysicsPanelContainerProps) => (
   <PhysicsPanel
     presets={presets}
@@ -253,6 +257,8 @@ export const PhysicsPanelContainer = ({
       canvasRef.current?.setEdgeOpacity?.(v / 100);
     }}
     ambientMotion={ambientMotion}
+    edgePulses={edgePulses}
+    onEdgePulsesChange={setEdgePulses}
     onAmbientMotionChange={(v) => {
       setAmbientMotion(v);
       canvasRef.current?.setAmbientMotion?.(v);

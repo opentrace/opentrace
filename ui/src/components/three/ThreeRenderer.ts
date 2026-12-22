@@ -65,7 +65,10 @@ import {
   type ShaderMaterial,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EdgeTable, Interner } from '../graph/edgeTable';
+import { endpointId } from '../graph/layoutHelpers';
 import type { GraphNode, GraphLink } from '../graph/types';
+import { AppendTracker } from './appendPrefix';
 import type { SelectedEdge } from '../types/graph';
 import {
   type PixiScaleBreakpoint,
@@ -73,6 +76,12 @@ import {
   DEFAULT_BREAKPOINTS,
 } from './scaleBreakpoints';
 import { computeBounds, type Viewport } from './viewport';
+import {
+  initialQuality,
+  isConstrainedDisplay,
+  QualityGovernor,
+} from './quality';
+import { EdgePulses, type PulseEdge } from './edgePulses';
 import {
   NODE_OPACITY_DIMMED,
   NODE_OPACITY_HIGHLIGHTED,
@@ -101,6 +110,7 @@ import {
   NODE_STATE_HIGHLIGHTED,
   NODE_STATE_DIMMED,
   NODE_STATE_HOVERED,
+  NODE_STATE_SELECTED,
   type NodeMaterialUniforms,
 } from './nodeMaterial';
 import { createEdgeMaterial } from './edgeMaterial';
@@ -126,19 +136,56 @@ export interface ThreeNode {
 }
 
 export interface ThreeEdge {
-  sourceId: string;
-  targetId: string;
+  readonly sourceId: string;
+  readonly targetId: string;
   /** Node-array indices of the endpoints, resolved once at build time so the
    *  per-frame edge hot loops avoid a `nodeIdToIndex.get()` per edge. */
   sourceIdx: number;
   targetIdx: number;
-  /** Hot-set lookup key `${sourceId}-${targetId}`, built once at edge creation
-   *  so updateEdgeAlpha / fillEdgeColors don't concatenate strings per edge
-   *  per call. (Distinct from the dedup key, which includes the label.) */
-  key: string;
-  label: string;
+  /** Hot-set lookup key `${sourceId}-${targetId}`. Built on demand: only edges
+   *  near a highlight or a chat walk are ever looked up, and keeping the string
+   *  on every edge costs ~200 bytes each. */
+  readonly key: string;
+  readonly label: string;
   graphLink: GraphLink;
   color: string;
+}
+
+/** The one per-edge object. Everything derivable from the link is a getter, so
+ *  hundreds of thousands of them stay small. */
+class GraphEdge implements ThreeEdge {
+  sourceIdx: number;
+  targetIdx: number;
+  graphLink: GraphLink;
+  color: string;
+
+  constructor(
+    sourceIdx: number,
+    targetIdx: number,
+    graphLink: GraphLink,
+    color: string,
+  ) {
+    this.sourceIdx = sourceIdx;
+    this.targetIdx = targetIdx;
+    this.graphLink = graphLink;
+    this.color = color;
+  }
+
+  get label(): string {
+    return this.graphLink.label;
+  }
+
+  get sourceId(): string {
+    return endpointId(this.graphLink.source);
+  }
+
+  get targetId(): string {
+    return endpointId(this.graphLink.target);
+  }
+
+  get key(): string {
+    return `${this.sourceId}-${this.targetId}`;
+  }
 }
 
 /** In-flight "watch the graph being built" replay state. Positions are read
@@ -295,7 +342,9 @@ const AMBIENT_FREEZE_EASE = 0.12;
 const AMBIENT_TRACK_RATE = 0.22;
 const FALLBACK_COLOR = '#888888';
 /** Upper bound on the WebGL backing-store pixel ratio (perf vs sharpness). */
-const MAX_PIXEL_RATIO = 1.5;
+const MAX_PIXEL_RATIO = 2;
+/** Cap while light pulses keep an otherwise still view redrawing. */
+const PULSE_PIXEL_RATIO = 1.5;
 /** Min interval between label-overlay repositions (ms) — decouples the DOM
  *  label work from the render frame rate. ~30fps is smooth for labels. */
 const LABEL_SYNC_INTERVAL = 33;
@@ -316,9 +365,6 @@ const LOD_MAX_SUPER_EDGES = 4000;
 /** Pick-id offset distinguishing super-nodes from regular nodes. */
 const SUPER_PICK_OFFSET = 2_000_000;
 const LOD_UPDATE_INTERVAL = 80; // ms between LOD re-evaluations
-/** In 'auto' mode, only aggregate once the graph is too big to draw fully.
- *  Below this, full detail (the whole graph is visible at the overview). */
-const LOD_AUTO_THRESHOLD = 30_000;
 
 // ── Build animation ("watch the graph being built") ─────────────────────
 /** Per-node reveal window (ms): how long a node takes to fly out + pop in. */
@@ -421,9 +467,9 @@ const TRAVERSAL_BIG_BUDGET_MS = 2800;
  *  edgeCount × this. */
 const TRAVERSAL_BIG_MIN_EDGE_MS = 0.6;
 /** Travelling-pulse glow color (the "agent" walking the graph). */
-const TRAVERSAL_PULSE_COLOR = '#bae6fd';
+const TRAVERSAL_PULSE_COLOR = '#fed7aa';
 /** Lit-trail edge color — a vivid cyan so the walked path pops on big graphs. */
-const TRAVERSAL_TRAIL_COLOR = '#38bdf8';
+const TRAVERSAL_TRAIL_COLOR = '#f97316';
 /** Floor on the pulse's on-screen radius (px) so it stays visible when the
  *  graph is zoomed way out and individual nodes are sub-pixel. */
 const TRAVERSAL_MIN_PULSE_PX = 22;
@@ -471,6 +517,45 @@ function hexToRgb(hex: string, out: Color): Color {
 }
 
 // ─── Renderer Class ─────────────────────────────────────────────────────
+
+/** A step near 0.618·n that shares no factor with n. */
+function coprimeStride(n: number): number {
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  let step = Math.max(1, Math.floor(n * 0.618));
+  while (gcd(step, n) !== 1) step++;
+  return step;
+}
+
+/** Canvas edges (px) hidden behind bars and panels. */
+export interface ViewInset {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** The view counts as moving until this long after the last change. */
+const MOTION_HOLD_MS = 170;
+/** Slowest still frame at which hovering a node may still redraw the view. */
+const HOVER_MAX_FRAME_MS = 60;
+/** Edges past this are drawn in shuffled order, so any prefix of the draw list
+ *  is an even sample of the whole graph (see motionEdges in quality.ts). */
+const SHUFFLE_EDGES_ABOVE = 4_000;
+/** Pulses redraw the scene continuously; above this many drawn edges that
+ *  costs more than the effect is worth. */
+const PULSE_MAX_EDGES = 40_000;
+/** Lit edges beyond this count are drawn progressively fainter. */
+const HOT_EDGE_FULL_STRENGTH = 250;
+/** Pulses rest once nobody has touched the graph for this long. */
+const PULSE_IDLE_MS = 60_000;
+/** Pulse-only frames are capped at ~30 fps. */
+const PULSE_FRAME_MS = 32;
+/** Biggest nodes that get an ambient glow. */
+const GLOW_MAX_NODES = 500;
+const GLOW_MIN_SIZE = 6.5;
+/** How far distant nodes / edges fade in 3D (0 = off, 1 = to nothing). */
+const NODE_DEPTH_FADE = 0.62;
+const EDGE_DEPTH_FADE = 0.75;
 
 export class ThreeRenderer {
   private renderer: WebGLRenderer | null = null;
@@ -587,9 +672,14 @@ export class ThreeRenderer {
    *  of rebuilding all geometry — keeps the build continuous + high-FPS. */
   private nodeCapacity = 0;
   private edgeCapacity = 0;
-  /** Edge keys (`src-label-tgt`) currently held — lets the live-build append
-   *  dedup streamed links (incl. ones whose endpoints arrived earlier). */
-  private edgeKeySet: Set<string> = new Set();
+  /** Edges currently held, by (source, target, label) — lets the live-build
+   *  append dedup streamed links (incl. ones whose endpoints arrived earlier). */
+  private edgeTable = new EdgeTable();
+  private edgeLabels = new Interner();
+  /** Live build: links already offered, so each batch only scans its own. */
+  private liveLinkTracker = new AppendTracker<GraphLink>();
+  /** Live build: links whose endpoint nodes hadn't arrived yet. */
+  private liveWaitingLinks: GraphLink[] = [];
 
   // ── Labels (HTML/CSS overlay) ──────────────────────────────────────
   private nodeLabelLayer: HTMLDivElement | null = null;
@@ -660,7 +750,6 @@ export class ThreeRenderer {
   private edgeAlphaArray: Float32Array = new Float32Array(0);
   private edgesEnabled = true;
   private hiddenLinkTypes: Set<string> = new Set();
-  private edgesHiddenForInteraction = false;
 
   // Hot-edge glow ribbon — highlighted / chat edges rendered as soft, curved,
   // additively-blended strands (see hotEdgeMaterial.ts) instead of the bulk
@@ -725,7 +814,6 @@ export class ThreeRenderer {
    *  solid material; lives on render layer 1 (the sharp foreground). */
   private fgNodePoints: Points | null = null;
 
-  private interactionResumeTimer: ReturnType<typeof setTimeout> | null = null;
   private lastEdgeRedraw = 0;
   private layoutSettled = false;
   /** Ambient motion runs renderer-side (60fps, continuous sine offsets) rather
@@ -769,6 +857,10 @@ export class ThreeRenderer {
   private autoFitTarget: { x: number; y: number; zoom: number } | null = null;
   private readonly AUTO_FIT_FOLLOW_ALPHA = 0.15;
   private autoFitSuspended = false;
+  /** 3D: the last fit happened while the layout was still moving. A large graph
+   *  starts tight and grows several times over, right past the camera, so it is
+   *  framed again once it has settled. */
+  private fitOnSettle = false;
   // 0 = nodes hold their screen size (big at overview), 1 = nodes track the
   // world scale (small at overview) — same direction as the 3D size gain.
   private zoomSizeExponent = 0.2;
@@ -786,9 +878,11 @@ export class ThreeRenderer {
   private sizeFitRef = 0;
   /** Currently selected node id (for zoom-to-selection), or null. */
   private selectedNodeId: string | null = null;
-  /** Index of the node under the cursor (grows via NODE_STATE_HOVERED), -1
-   *  when none. */
+  /** Index of the node under the cursor, -1 when none. */
   private hoveredNodeIndex = -1;
+  /** The hovered node while it is drawn larger (NODE_STATE_HOVERED), -1 when
+   *  none is or when redrawing for it is too slow (hoverRedrawAffordable). */
+  private grownNodeIndex = -1;
 
   // Animation (camera transitions)
   private camAnim: {
@@ -818,7 +912,7 @@ export class ThreeRenderer {
   private needsRender = true;
 
   // ── Hierarchical LOD ("graph Nanite") ──────────────────────────────
-  private lodMode: 'on' | 'off' | 'auto' = 'auto';
+  /** Off unless asked for with `?lod=1`: the graph is always shown in full. */
   private lodEnabled = false;
   // Aggregate super-nodes (one per sizeable community) — own Points reusing
   // the node material; aState toggles which are shown (collapsed communities).
@@ -866,20 +960,290 @@ export class ThreeRenderer {
   private readonly tmpVec = new Vector3();
   private readonly tmpVec2 = new Vector2();
   private readonly bgColor = new Color();
+  /** bgColor as plain display values, for offscreen clears. */
+  private readonly bgColorRaw = new Color();
 
   // ─── Lifecycle ──────────────────────────────────────────────────────
+
+  // ─── Adaptive quality ─────────────────────────────────────────────────
+
+  private constrained = false;
+  private reducedMotion = false;
+  private readonly quality = new QualityGovernor(0);
+  /** Pixel ratio the canvas is currently sized for (≤ pixelRatio). */
+  private renderedPixelRatio = 1;
+  private lastMotionAt = -Infinity;
+  private lastFrameAt = 0;
+  private wasAnimating = false;
+  /** Animation-loop ticks, and the tick the last frame was drawn on. */
+  private tick = 0;
+  private lastFrameTick = -1;
+  /** Smoothed time between loop ticks: shows GPU overload even while frames
+   *  are drawn at a reduced rate (pulses). */
+  private tickMs = 16;
+  private lastTickAt = 0;
+  /** GPU time of the last still frame, ms (0 until one was measured), and the
+   *  fence that is timing the current one. */
+  private stillFrameMs = 0;
+  private stillFence: { sync: WebGLSync; at: number } | null = null;
+  /** Current edge budget; Infinity draws the whole draw list. */
+  private edgeBudget = Infinity;
+
+  private glowMaterial: ShaderMaterial | null = null;
+  private glowPoints: Points | null = null;
+  private glowGeometry: BufferGeometry | null = null;
+  private pulses: EdgePulses | null = null;
+  private pulsesEnabled = true;
+  private lastPulseFrame = 0;
+  private lastInputAt = 0;
+  /** Cloud radius for the depth fade; refreshed at most once a second. */
+  private fadeRadius = 0;
+  private fadeRadiusAt = 0;
+
+  /** The view changed: draw at motion quality until it has been still for
+   *  MOTION_HOLD_MS, then once more in full detail (see frame()). */
+  private noteMotion(): void {
+    this.lastMotionAt = performance.now();
+  }
+
+  /** Pick this frame's resolution and edge budget, and feed the governor. */
+  private applyQuality(now: number, animating: boolean): void {
+    // Judge the GPU only by back-to-back frames of a view the user is moving.
+    // While indexing or laying out, slow frames mostly mean a busy main thread.
+    if (
+      animating &&
+      this.wasAnimating &&
+      this.layoutSettled &&
+      !this.liveGrowActive &&
+      this.buildAnim === null &&
+      this.lastFrameTick === this.tick - 1
+    ) {
+      if (this.quality.sample(now - this.lastFrameAt, now)) {
+        this.syncCurvedEdges();
+      }
+    } else {
+      this.quality.clearWindow();
+    }
+    // The pan / zoom may have brought other edges into view.
+    if (this.wasAnimating && !animating && this.bp.edgeViewportCulling) {
+      this.rebuildEdgeDrawIndex();
+    }
+    this.wasAnimating = animating;
+    this.lastFrameAt = now;
+    this.lastFrameTick = this.tick;
+
+    const q = this.quality.settings;
+    const cap = animating
+      ? q.motionPixelRatio
+      : this.pulsesWanted(now)
+        ? Math.min(q.stillPixelRatio, PULSE_PIXEL_RATIO)
+        : q.stillPixelRatio;
+    const ratio = Math.min(this.pixelRatio, cap);
+    if (ratio !== this.renderedPixelRatio && this.renderer) {
+      this.renderedPixelRatio = ratio;
+      this.renderer.setPixelRatio(ratio);
+      for (const m of [
+        this.nodeMaterial,
+        this.nodeHaloMaterial,
+        this.fgNodeMaterial,
+        this.glowMaterial,
+        this.pickingMaterial,
+      ]) {
+        if (m) m.uniforms.uPixelRatio.value = ratio;
+      }
+    }
+    if (this.glowPoints) this.glowPoints.visible = q.glow;
+    this.edgeBudget = animating ? q.motionEdges : Infinity;
+    if (this.edgeGeometry && !this.curvedEdgesActive) {
+      this.edgeGeometry.setDrawRange(
+        0,
+        Math.min(this.edgeDrawCount, this.edgeBudget * 2),
+      );
+    }
+  }
+
+  /** Time a still frame on the GPU: drop a fence behind it and see when it is
+   *  reached. (JS time says nothing here, the draw call returns at once.) */
+  private timeStillFrame(now: number): void {
+    const gl = this.renderer?.getContext() as
+      | WebGL2RenderingContext
+      | undefined;
+    // One at a time: replacing a pending fence would never time a slow GPU.
+    if (!gl || this.wasAnimating || this.stillFence) return;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    this.stillFence = sync && { sync, at: now };
+    gl.flush();
+  }
+
+  private pollStillFrame(now: number): void {
+    const gl = this.renderer?.getContext() as
+      | WebGL2RenderingContext
+      | undefined;
+    if (!gl || !this.stillFence) return;
+    const { sync, at } = this.stillFence;
+    if (gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED) return;
+    this.stillFrameMs = now - at;
+    gl.deleteSync(sync);
+    this.stillFence = null;
+  }
+
+  /** Whether growing the node under the cursor is worth a redraw. A still view
+   *  draws every edge, which on a weak GPU can take a good part of a second;
+   *  there the hover card and cursor have to do. */
+  private hoverRedrawAffordable(): boolean {
+    const pendingMs = this.stillFence
+      ? performance.now() - this.stillFence.at
+      : 0;
+    return Math.max(this.stillFrameMs, pendingMs) < HOVER_MAX_FRAME_MS;
+  }
+
+  /** A sampled edge layer is drawn a little stronger, so the web keeps about
+   *  the same weight when it thins out. */
+  private sampleBoost(): number {
+    if (this.curvedEdgesActive) return 1;
+    const drawn = this.edgeDrawCount / 2;
+    return drawn > this.edgeBudget
+      ? Math.min(2, Math.sqrt(drawn / this.edgeBudget))
+      : 1;
+  }
+
+  /** Per-frame uniforms for the 3D depth fade. */
+  private updateDepthFade(cam: PerspectiveCamera | null): void {
+    const materials = [
+      this.nodeMaterial,
+      this.glowMaterial,
+      this.edgeMaterial,
+      this.curvedEdgeMaterial,
+    ];
+    if (!cam || !this.controls) {
+      for (const m of materials) if (m) m.uniforms.uFadeAmount.value = 0;
+      return;
+    }
+    const now = performance.now();
+    if (this.fadeRadius === 0 || now - this.fadeRadiusAt > 1000) {
+      this.fadeRadiusAt = now;
+      this.fadeRadius = this.computeBounds3D().radius;
+    }
+    const dist = cam.position.distanceTo(this.controls.target);
+    const near = Math.max(0, dist - this.fadeRadius * 0.6);
+    const far = dist + this.fadeRadius * 1.05;
+    for (const m of materials) {
+      if (!m) continue;
+      (m.uniforms.uFadeRange.value as Vector2).set(near, far);
+      m.uniforms.uFadeAmount.value =
+        m === this.nodeMaterial || m === this.glowMaterial
+          ? NODE_DEPTH_FADE
+          : EDGE_DEPTH_FADE;
+    }
+  }
+
+  /** Push theme-dependent colors into the shaders. */
+  private applyThemeUniforms(): void {
+    const { selection, bg } = getGraphThemeColors();
+    const light = document.documentElement.dataset.mode === 'light';
+    for (const m of [
+      this.nodeMaterial,
+      this.nodeHaloMaterial,
+      this.fgNodeMaterial,
+      this.glowMaterial,
+    ]) {
+      if (!m) continue;
+      hexToRgb(selection, m.uniforms.uSelectedColor.value as Color);
+      hexToRgb(bg, m.uniforms.uFadeColor.value as Color);
+      m.uniforms.uGlowStrength.value = light ? 0.2 : 0.42;
+    }
+    for (const m of [
+      this.edgeMaterial,
+      this.superEdgeMaterial,
+      this.curvedEdgeMaterial,
+    ]) {
+      if (m) hexToRgb(selection, m.uniforms.uHotColor.value as Color);
+    }
+    hexToRgb(selection, this.selectionColor);
+  }
+  private readonly selectionColor = new Color();
+
+  // ─── Edge pulses ──────────────────────────────────────────────────────
+
+  setEdgePulses(enabled: boolean): void {
+    this.pulsesEnabled = enabled;
+    if (!enabled) this.pulses?.clear();
+    this.requestRender();
+  }
+
+  /** Whether light pulses should run right now. They force continuous
+   *  redraws, so they only run on a settled graph the device draws easily, and
+   *  rest when nobody is using it. */
+  private pulsesWanted(now: number): boolean {
+    return (
+      this.pulses !== null &&
+      this.pulsesEnabled &&
+      !this.constrained &&
+      !this.reducedMotion &&
+      this.quality.settings.pulses &&
+      this.edgesEnabled &&
+      this.edgeOpacityMultiplier > 0 &&
+      this.layoutSettled &&
+      !this.liveGrowActive &&
+      this.buildAnim === null &&
+      !this.buildPrepared &&
+      !this.traversalActive() &&
+      this.edgeDrawCount > 0 &&
+      this.edgeDrawCount / 2 <= PULSE_MAX_EDGES &&
+      this.tickMs < 24 &&
+      now - this.lastInputAt < PULSE_IDLE_MS
+    );
+  }
+
+  private updatePulses(now: number): void {
+    if (!this.pulses) return;
+    if (!this.pulsesWanted(now)) {
+      if (this.pulses.object.visible) this.pulses.clear();
+      return;
+    }
+    this.lastPulseFrame = now;
+    this.pulses.object.layers.set(this.hasHighlight ? 1 : 0);
+    this.pulses.update(
+      now,
+      this.posArray,
+      this.curvedEdgesActive ? HOT_EDGE_SAG_FACTOR : 0,
+      this.mode3d,
+      this.pickPulseEdge,
+    );
+  }
+
+  /** A random edge from the current draw list. While something is selected the
+   *  list holds only its edges, so the pulses run there. */
+  private readonly pickPulseEdge = (): PulseEdge | null => {
+    const n = this.edgeDrawCount / 2;
+    if (n === 0) return null;
+    const e =
+      this.edges[this.edgeDrawIndex[Math.floor(Math.random() * n) * 2] >> 1];
+    if (!e) return null;
+    return {
+      source: e.sourceIdx * 3,
+      target: e.targetIdx * 3,
+      color: this.hasHighlight
+        ? this.selectionColor
+        : hexToRgb(this.nodeArray[e.sourceIdx].color, new Color()),
+    };
+  };
 
   init(container: HTMLElement, width: number, height: number): Promise<void> {
     this.width = width;
     this.height = height;
-    // Cap the device pixel ratio: Retina (DPR 2) renders 4× the pixels, which
-    // is the dominant GPU cost at this node/edge count. 1.5 keeps points/edges
-    // crisp while cutting fill ~45%. Labels are HTML, so they stay fully sharp.
+    // Cap the device pixel ratio for still frames, which are drawn once.
+    // Moving frames use the quality level's lower cap (see applyQuality).
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
 
     const themeColors = getGraphThemeColors();
+    this.constrained = isConstrainedDisplay();
+    this.lastInputAt = performance.now();
+    this.reducedMotion =
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const renderer = new WebGLRenderer({
-      antialias: true,
+      // On dense phone screens the pixels are already finer than the jaggies.
+      antialias: !this.constrained,
       alpha: false,
       powerPreference: 'high-performance',
     });
@@ -906,12 +1270,14 @@ export class ThreeRenderer {
     renderer.setPixelRatio(this.pixelRatio);
     renderer.setSize(width, height, false);
     this.bgColor.set(themeColors.bg);
+    hexToRgb(themeColors.bg, this.bgColorRaw);
     renderer.setClearColor(this.bgColor, 1);
     container.appendChild(renderer.domElement);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
     this.renderer = renderer;
+    this.renderedPixelRatio = this.pixelRatio;
 
     // Label overlays — absolutely positioned over the canvas, click-through.
     const mkLayer = (z: string): HTMLDivElement => {
@@ -966,12 +1332,21 @@ export class ThreeRenderer {
       dimScale: NODE_SIZE_DIMMED_SCALE,
       dimAlpha: NODE_OPACITY_DIMMED,
     });
+    this.glowMaterial = createNodeMaterial(this.pixelRatio, {
+      hlScale: NODE_SIZE_HIGHLIGHTED_SCALE,
+      hlAlpha: NODE_OPACITY_HIGHLIGHTED,
+      dimScale: NODE_SIZE_DIMMED_SCALE,
+      dimAlpha: NODE_OPACITY_DIMMED,
+      ambientGlow: true,
+    });
     this.fgNodeMaterial.depthTest = false;
     this.fgNodeMaterial.depthWrite = false;
     this.edgeMaterial = createEdgeMaterial();
     this.superEdgeMaterial = createEdgeMaterial(); // independent opacity
     this.hotEdgeMaterial = createHotEdgeMaterial(HOT_EDGE_HALF_WIDTH);
     this.curvedEdgeMaterial = createCurvedEdgeMaterial(HOT_EDGE_SAG_FACTOR);
+    this.pulses = new EdgePulses(this.scene);
+    this.applyThemeUniforms();
     // Depth-of-field post pipeline: blur/copy materials + a full-screen quad in
     // its own scene/camera (the shaders emit clip coords directly). Render
     // targets are sized lazily in ensureDofTargets(). The camera must see layer
@@ -984,16 +1359,8 @@ export class ThreeRenderer {
     this.postQuad.frustumCulled = false;
     this.postScene.add(this.postQuad);
     this.camera.layers.enable(1);
-    // LOD mode: `?lod=1` forces on, `?lod=0` forces off, otherwise 'auto' —
-    // engage aggregation only when the graph is big enough that full detail
-    // is slow. Small graphs (e.g. 12k) render fully so you always see the
-    // whole graph at the overview. Resolved per-dataset in setData().
-    try {
-      const flag = new URLSearchParams(window.location.search).get('lod');
-      this.lodMode = flag === '1' ? 'on' : flag === '0' ? 'off' : 'auto';
-    } catch {
-      this.lodMode = 'auto';
-    }
+    this.lodEnabled =
+      new URLSearchParams(window.location.search).get('lod') === '1';
     this.pickingMaterial = createNodePickingMaterial(this.pixelRatio, {
       hlScale: NODE_SIZE_HIGHLIGHTED_SCALE,
       dimScale: NODE_SIZE_DIMMED_SCALE,
@@ -1034,6 +1401,17 @@ export class ThreeRenderer {
     const renderer = this.renderer;
     const scene = this.scene;
     if (!renderer || !scene) return;
+    const now = performance.now();
+    this.tick++;
+    const tickDt = now - this.lastTickAt;
+    this.lastTickAt = now;
+    this.pollStillFrame(now);
+    if (tickDt < 400) this.tickMs += (tickDt - this.tickMs) * 0.05;
+    // Motion just ended: draw once more, at full quality. (While the layout is
+    // still streaming, its own updates request the frames.)
+    if (this.wasAnimating && this.layoutSettled) this.needsRender = true;
+    const pulsing =
+      this.pulsesWanted(now) && now - this.lastPulseFrame >= PULSE_FRAME_MS;
 
     if (this.mode3d) {
       const cam = this.perspCamera;
@@ -1049,10 +1427,22 @@ export class ThreeRenderer {
         !this.ambientActive &&
         !this.liveGrowActive &&
         !this.postBuildSettle &&
+        !pulsing &&
         this.fit3D === null
       )
         return;
       this.needsRender = false;
+      this.applyQuality(
+        now,
+        now - this.lastMotionAt < MOTION_HOLD_MS ||
+          !this.layoutSettled ||
+          this.buildAnim !== null ||
+          this.ambientActive ||
+          this.liveGrowActive ||
+          this.postBuildSettle ||
+          this.fit3D !== null,
+      );
+      this.updateDepthFade(cam);
       if (this.buildAnim) this.updateBuildAnim(performance.now());
       if (this.liveGrowActive) this.updateLiveGrow(performance.now());
       if (this.postBuildSettle) this.updateStreamInterp(performance.now());
@@ -1065,6 +1455,7 @@ export class ThreeRenderer {
         this.nodeMaterial,
         this.nodeHaloMaterial,
         this.fgNodeMaterial,
+        this.glowMaterial,
       ]) {
         if (!mat) continue;
         const u = mat.uniforms as unknown as NodeMaterialUniforms;
@@ -1075,12 +1466,14 @@ export class ThreeRenderer {
         u.uSizeExp.value = this.zoomSizeExponent;
       }
       if (this.edgeMaterial)
-        this.edgeMaterial.uniforms.uOpacity.value = this.edgeOpacity();
+        this.edgeMaterial.uniforms.uOpacity.value =
+          this.edgeOpacity() * this.sampleBoost();
       if (this.superEdgeMaterial)
         this.superEdgeMaterial.uniforms.uOpacity.value =
           this.edgeOpacityMultiplier;
       this.syncCurvedEdgeFrame();
       if (this.lodEnabled) this.updateLod();
+      this.updatePulses(now);
       this.renderScene(cam);
       this.updateLabelsPerFrame();
       this.updatePing();
@@ -1104,6 +1497,7 @@ export class ThreeRenderer {
       !this.ambientActive &&
       !this.liveGrowActive &&
       !this.postBuildSettle &&
+      !pulsing &&
       // Keep rendering while the node-size reference is still easing toward the
       // current fit (else it would freeze mid-ease and leave nodes slightly
       // mis-sized until the next interaction).
@@ -1111,6 +1505,17 @@ export class ThreeRenderer {
     )
       return;
     this.needsRender = false;
+    this.applyQuality(
+      now,
+      now - this.lastMotionAt < MOTION_HOLD_MS ||
+        !this.layoutSettled ||
+        easing ||
+        this.buildAnim !== null ||
+        this.ambientActive ||
+        this.liveGrowActive ||
+        this.postBuildSettle,
+    );
+    this.updateDepthFade(null);
 
     // Camera transition animation (zoomToFit/zoomIn/etc.)
     if (this.camAnim) {
@@ -1160,7 +1565,12 @@ export class ThreeRenderer {
           (this.lastFitZoom - this.sizeFitRef) * this.AUTO_FIT_FOLLOW_ALPHA;
     const sizeRef = Math.max(this.sizeFitRef, 1e-6);
     // Keep the shader's zoom uniform in sync (size attenuation).
-    for (const mat of [this.nodeMaterial, this.nodeHaloMaterial]) {
+    for (const mat of [
+      this.nodeMaterial,
+      this.nodeHaloMaterial,
+      this.fgNodeMaterial,
+      this.glowMaterial,
+    ]) {
       if (!mat) continue;
       const u = mat.uniforms as unknown as NodeMaterialUniforms;
       u.uPerspective.value = 0;
@@ -1172,13 +1582,15 @@ export class ThreeRenderer {
       u.uSizeExp.value = this.zoomSizeExponent;
     }
     if (this.edgeMaterial)
-      this.edgeMaterial.uniforms.uOpacity.value = this.edgeOpacity();
+      this.edgeMaterial.uniforms.uOpacity.value =
+        this.edgeOpacity() * this.sampleBoost();
     if (this.superEdgeMaterial)
       this.superEdgeMaterial.uniforms.uOpacity.value =
         this.edgeOpacityMultiplier;
     this.syncCurvedEdgeFrame();
     if (this.lodEnabled) this.updateLod();
 
+    this.updatePulses(now);
     this.renderScene(cam);
 
     this.updateLabelsPerFrame();
@@ -1210,6 +1622,7 @@ export class ThreeRenderer {
   private dofActive(): boolean {
     return (
       this.hasHighlight &&
+      this.quality.settings.blur &&
       // A highlight too big for the sharp ribbon draws its hot edges as bright
       // chords on the blurred layer; blurring them smears the whole graph, so
       // skip DOF (nothing meaningful to blur at that highlight size anyway).
@@ -1271,7 +1684,10 @@ export class ThreeRenderer {
     cam.layers.disableAll();
     cam.layers.enable(0);
     r.setRenderTarget(rtScene);
-    r.setClearColor(this.bgColor, 1);
+    // The shaders write display colors as they are, and the composite copies
+    // them as they are. three converts a clear color to linear for an
+    // offscreen target, which would come back almost black.
+    r.setClearColor(this.bgColorRaw, 1);
     r.clear();
     r.render(scene, cam);
 
@@ -1321,6 +1737,7 @@ export class ThreeRenderer {
     if (!r || !this.scene) return;
     if (this.dofActive()) this.renderWithDof(cam);
     else r.render(this.scene, cam);
+    this.timeStillFrame(performance.now());
   }
 
   // ─── Labels ────────────────────────────────────────────────────────
@@ -1475,7 +1892,10 @@ export class ThreeRenderer {
     // equals the filtered subsequence of the stable-sorted whole, so the
     // resulting candidate order (size desc, ties by ascending node index) is
     // identical to the old filter-then-sort.
-    const candidates = this.getLabelOrder();
+    const order = this.getLabelOrder();
+    // The selected node is always named, whatever its size or distance.
+    const selected = this.selectedNodeIndex();
+    const candidates = selected < 0 ? order : [selected, ...order];
 
     const lm = this.labelScaleMultiplier;
     const labelH = (LABEL_SIZE + 4) * lm;
@@ -1541,13 +1961,14 @@ export class ThreeRenderer {
         const dy = this.posArray[i * 3 + 1] - camPos.y;
         const dz = this.posArray[i * 3 + 2] - camPos.z;
         const distSq = dx * dx + dy * dy + dz * dz;
-        if (distSq > frontDistSq) continue;
+        if (distSq > frontDistSq && i !== selected) continue;
         const persp = unitZoom / Math.max(Math.sqrt(distSq), 1e-3);
         const cue = 0.5 + 0.5 * persp;
-        if (gateSize * cue < LABEL_GATE_MIN_3D) continue;
+        if (gateSize * cue < LABEL_GATE_MIN_3D && i !== selected) continue;
         screenR = node.size * cue * sizeGain3d;
       } else {
-        if (gateSize * gate2dFactor < LABEL_GATE_MIN_2D) continue;
+        if (gateSize * gate2dFactor < LABEL_GATE_MIN_2D && i !== selected)
+          continue;
         screenR = node.size * spriteRadiusFactor;
       }
       const s = this.worldToScreen(
@@ -1712,9 +2133,74 @@ export class ThreeRenderer {
     }
   }
 
+  /** Labels carry their colors inline, so a theme change must rebuild them. */
+  private restyleLabels(): void {
+    this.clearNodeLabels();
+    this.runNodeLabelCull();
+    this.rebuildCommunityLabels();
+  }
+
   private clearNodeLabels(): void {
     for (const el of this.nodeLabelEls.values()) el.remove();
     this.nodeLabelEls.clear();
+  }
+
+  /** Bars and panels cover part of the canvas: center the graph in the rest. */
+  setViewInset(inset: ViewInset): void {
+    const cur = this.inset;
+    if (
+      inset.left === cur.left &&
+      inset.right === cur.right &&
+      inset.top === cur.top &&
+      inset.bottom === cur.bottom
+    )
+      return;
+    this.inset = inset;
+    this.applyViewInset();
+    // Re-frame for the new free area unless the user has taken the camera.
+    if (!this.hasUserMovedCamera && this.nodeArray.length > 0) {
+      this.zoomToFit();
+    }
+    this.requestRender();
+  }
+  private inset: ViewInset = { left: 0, right: 0, top: 0, bottom: 0 };
+
+  /** Shift both cameras' view window; projection (and so labels, picking and
+   *  dragging) follows. */
+  private applyViewInset(): void {
+    const dx = (this.inset.right - this.inset.left) / 2;
+    const dy = (this.inset.bottom - this.inset.top) / 2;
+    for (const cam of [this.camera, this.perspCamera]) {
+      if (!cam) continue;
+      if (dx === 0 && dy === 0) cam.clearViewOffset();
+      else {
+        cam.setViewOffset(
+          this.width,
+          this.height,
+          dx,
+          dy,
+          this.width,
+          this.height,
+        );
+      }
+    }
+  }
+
+  /** Canvas area not covered by bars or panels. */
+  private freeWidth(): number {
+    return Math.max(160, this.width - this.inset.left - this.inset.right);
+  }
+  private freeHeight(): number {
+    return Math.max(100, this.height - this.inset.top - this.inset.bottom);
+  }
+
+  /** Orbit distance framing a sphere of `radius`: `mult` radii away, or more
+   *  when the free area is small (a phone, an open chat). */
+  private fitDistance(radius: number, mult: number): number {
+    const perPx =
+      Math.tan((this.fov * Math.PI) / 360) / (Math.max(this.height, 1) / 2);
+    const half = Math.min(this.freeWidth(), this.freeHeight()) / 2;
+    return Math.max(radius * mult, (radius * 1.12) / (perPx * half), 10);
   }
 
   resize(width: number, height: number): void {
@@ -1737,6 +2223,7 @@ export class ThreeRenderer {
       const buf = this.renderer.getDrawingBufferSize(this.tmpVec2);
       this.pickTarget.setSize(buf.x, buf.y);
     }
+    this.applyViewInset();
     this.requestRender();
   }
 
@@ -1757,6 +2244,10 @@ export class ThreeRenderer {
     this.nodeHaloMaterial = null;
     this.fgNodeMaterial?.dispose();
     this.fgNodeMaterial = null;
+    this.glowMaterial?.dispose();
+    this.glowMaterial = null;
+    this.pulses?.dispose();
+    this.pulses = null;
     this.edgeMaterial?.dispose();
     this.edgeMaterial = null;
     this.pickingMaterial?.dispose();
@@ -1784,10 +2275,6 @@ export class ThreeRenderer {
     this.postQuad = null;
     this.postScene = null;
     this.postCamera = null;
-    if (this.interactionResumeTimer !== null) {
-      clearTimeout(this.interactionResumeTimer);
-      this.interactionResumeTimer = null;
-    }
     if (this.labelCullTimer !== null) {
       clearTimeout(this.labelCullTimer);
       this.labelCullTimer = null;
@@ -1850,6 +2337,10 @@ export class ThreeRenderer {
     this.nodeHaloGeometry?.dispose();
     this.nodeHaloGeometry = null;
     this.nodeHaloPoints = null;
+    if (this.glowPoints && this.scene) this.scene.remove(this.glowPoints);
+    this.glowGeometry?.dispose();
+    this.glowGeometry = null;
+    this.glowPoints = null;
     // fgNodePoints shares the halo geometry (already disposed above); just drop
     // the object from the scene.
     if (this.fgNodePoints && this.scene) this.scene.remove(this.fgNodePoints);
@@ -1892,6 +2383,8 @@ export class ThreeRenderer {
     this.sizeFitRef = 0;
     // The hovered index refers to the old node array.
     this.hoveredNodeIndex = -1;
+    this.grownNodeIndex = -1;
+    this.stillFrameMs = 0;
     // Drop any traversal walk + lit trail — the node/edge ids are about to change.
     if (this.traversalAnim) {
       this.scene.remove(this.traversalAnim.sprite);
@@ -1971,14 +2464,9 @@ export class ThreeRenderer {
 
     this.buildEdges(graphLinks, linkColors);
     this.bp = selectBreakpoint(n, this.breakpoints);
-    // Resolve LOD for this dataset: 'auto' only aggregates large graphs so
-    // smaller ones always show the whole graph at the overview.
-    this.lodEnabled =
-      this.lodMode === 'on'
-        ? true
-        : this.lodMode === 'off'
-          ? false
-          : n > LOD_AUTO_THRESHOLD;
+    this.quality.reset(initialQuality(n, this.constrained));
+    this.fadeRadius = 0;
+    this.pulses?.clear();
     this.buildNodePoints();
     this.buildEdgeObjects();
     if (this.liveGrowActive) {
@@ -1998,8 +2486,9 @@ export class ThreeRenderer {
   ): void {
     this.edges = [];
     // Reuse the persisted key set so live-build appends can dedup against it.
-    this.edgeKeySet = new Set<string>();
-    const seen = this.edgeKeySet;
+    this.edgeTable = new EdgeTable();
+    this.liveLinkTracker.reset();
+    this.liveWaitingLinks = [];
     for (const gl of graphLinks) {
       const sourceId =
         typeof gl.source === 'string' ? gl.source : (gl.source as GraphNode).id;
@@ -2008,20 +2497,23 @@ export class ThreeRenderer {
       const sourceIdx = this.nodeIdToIndex.get(sourceId);
       const targetIdx = this.nodeIdToIndex.get(targetId);
       if (sourceIdx === undefined || targetIdx === undefined) continue;
-      const key = `${sourceId}-${gl.label}-${targetId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      this.edges.push({
-        sourceId,
-        targetId,
-        sourceIdx,
-        targetIdx,
-        key: `${sourceId}-${targetId}`,
-        label: gl.label,
-        graphLink: gl,
-        color: linkColors.get(gl.label) ?? '#3b4048',
-      });
+      if (!this.isNewEdge(sourceIdx, targetIdx, gl.label)) continue;
+      this.edges.push(
+        new GraphEdge(
+          sourceIdx,
+          targetIdx,
+          gl,
+          linkColors.get(gl.label) ?? '#3b4048',
+        ),
+      );
     }
+  }
+
+  /** Record an edge; false when it is already held. */
+  private isNewEdge(source: number, target: number, label: string): boolean {
+    return (
+      this.edgeTable.add(source, target, this.edgeLabels.indexOf(label)) === 1
+    );
   }
 
   private buildNodePoints(): void {
@@ -2043,6 +2535,22 @@ export class ThreeRenderer {
     this.nodeGeometry = geo;
     this.nodePoints = points;
     this.scene.add(points);
+
+    // Ambient glow behind the biggest nodes. Same shared attributes; its index
+    // is filled in applyNodeStates. Drawn before the bodies.
+    if (this.glowMaterial) {
+      const glowGeo = new BufferGeometry();
+      for (const name of ['position', 'aColor', 'aSize', 'aState']) {
+        glowGeo.setAttribute(name, geo.getAttribute(name));
+      }
+      glowGeo.setDrawRange(0, 0);
+      const glow = new Points(glowGeo, this.glowMaterial);
+      glow.frustumCulled = false;
+      glow.renderOrder = 0.5;
+      this.glowGeometry = glowGeo;
+      this.glowPoints = glow;
+      this.scene.add(glow);
+    }
 
     // Halo overlay for highlighted nodes: SHARES the attribute instances (one
     // upload serves both passes), draws only the hot subset via its own index
@@ -2503,6 +3011,7 @@ export class ThreeRenderer {
     return (
       this.edges.length > 0 &&
       this.edges.length <= CURVE_ALL_EDGES_MAX &&
+      this.quality.settings.curves &&
       !this.liveGrowActive &&
       this.buildAnim === null &&
       !this.buildPrepared
@@ -2633,11 +3142,25 @@ export class ThreeRenderer {
     // two Set lookups per edge. Output is bit-identical to the general path.
     const noHighlight =
       !this.hasHighlight && this.traversalPendingEdges.size === 0;
+    // A lit edge always has a lit endpoint, so edges with neither end lit take
+    // the dimmed value without hashing their key (all but a handful, on a
+    // large graph). Skipped while edges are pending: those can be anywhere.
+    const hotNodes =
+      this.hasHighlight && this.traversalPendingEdges.size === 0
+        ? this.computeHotNodeFlags()
+        : null;
+    const dimmed = traversalActive ? 0 : EDGE_OPACITY_DIMMED;
     for (let i = 0; i < this.edges.length; i++) {
       const e = this.edges[i];
       const alpha = noHighlight
         ? this.edgeAlphaNoHighlight(e, enabled, lodVis)
-        : this.edgeAlphaGeneral(e, enabled, lodVis, traversalActive);
+        : hotNodes !== null &&
+            hotNodes[e.sourceIdx] === 0 &&
+            hotNodes[e.targetIdx] === 0
+          ? this.edgeAlphaNoHighlight(e, enabled, lodVis) > 0
+            ? dimmed
+            : 0
+          : this.edgeAlphaGeneral(e, enabled, lodVis, traversalActive);
       a[i * 2] = alpha;
       a[i * 2 + 1] = alpha;
     }
@@ -2802,11 +3325,17 @@ export class ThreeRenderer {
     // sharp layer draws ONLY the highlighted edges; the rest drop out (the
     // graph's non-selected edges recede, like the blurred background nodes).
     const hotOnly = this.hasHighlight;
+    const m = this.edges.length;
+    // Visit big edge sets in a fixed shuffled order (stepping by a stride
+    // coprime with the count visits each edge once), so the first k entries
+    // are an even sample when only part of the list is drawn.
+    const stride = m > SHUFFLE_EDGES_ABOVE ? coprimeStride(m) : 1;
     let view: Uint8Array | null = null;
     let ec = 0;
-    for (let i = 0; i < this.edges.length; i++) {
+    for (let k = 0, i = 0; k < m; k++, i = (i + stride) % m) {
       if (a[i * 2] <= 0) continue;
-      if (hotOnly && !this.edgeIsHot(this.edges[i].key)) continue;
+      // Lit edges are the ones carrying the absolute (1 + alpha) encoding.
+      if (hotOnly && a[i * 2] <= 1) continue;
       if (cull) {
         if (view === null) view = this.computeNodeViewFlags(mx, my);
         const e = this.edges[i];
@@ -2819,7 +3348,11 @@ export class ThreeRenderer {
     }
     this.edgeDrawCount = ec;
     this.snapshotEdgeCullCamera(cull);
-    this.setGeometryDrawIndex(this.edgeGeometry, eidx, ec);
+    this.setGeometryDrawIndex(
+      this.edgeGeometry,
+      eidx,
+      Math.min(ec, this.edgeBudget * 2),
+    );
     if (this.activeCamera)
       this.lastEdgeCullCamPos.copy(this.activeCamera.position);
     this.lastEdgeCull = performance.now();
@@ -2879,34 +3412,6 @@ export class ThreeRenderer {
       cam.projectionMatrix.equals(this.lastCullProj) &&
       cam.matrixWorldInverse.equals(this.lastCullView)
     );
-  }
-
-  /** Hide the edge layer for instant zoom/pan response, restoring it after the
-   *  tier's settle delay (Grafana pattern — see PixiRenderer). */
-  private hideEdgesForInteraction(): void {
-    if (!this.bp.hideEdgesOnInteraction || !this.edgeLines) return;
-    if (!this.edgesHiddenForInteraction) {
-      this.edgeLines.visible = false;
-      this.edgesHiddenForInteraction = true;
-      this.requestRender();
-    }
-    if (this.interactionResumeTimer !== null) {
-      clearTimeout(this.interactionResumeTimer);
-    }
-    this.interactionResumeTimer = setTimeout(() => {
-      this.showEdgesAfterInteraction();
-    }, this.bp.interactionSettleDelay);
-  }
-
-  private showEdgesAfterInteraction(): void {
-    if (this.destroyed || !this.edgesHiddenForInteraction) return;
-    this.edgesHiddenForInteraction = false;
-    this.interactionResumeTimer = null;
-    if (this.edgeLines) this.edgeLines.visible = true;
-    this.updateEdgePositions();
-    // The pan/zoom changed the viewport — recompute which edges are in view.
-    if (this.bp.edgeViewportCulling) this.rebuildEdgeDrawIndex();
-    this.requestRender();
   }
 
   /** Incremental append. For phase 1 we rebuild the point cloud wholesale —
@@ -3073,7 +3578,7 @@ export class ThreeRenderer {
     }
     // Throttled edge-endpoint refresh (mirrors PixiRenderer's edge throttle).
     // Skip entirely when the layout has settled and the tier alpha-gates edges.
-    if (this.edgeLines && !this.edgesHiddenForInteraction) {
+    if (this.edgeLines) {
       const skipForSettle =
         this.bp.edgeAlphaGate && this.layoutSettled && !this.ambientActive;
       const now = performance.now();
@@ -3101,8 +3606,8 @@ export class ThreeRenderer {
     const bw = b.maxX - b.minX || 1;
     const bh = b.maxY - b.minY || 1;
     const zoom = Math.min(
-      (this.width - pad * 2) / bw,
-      (this.height - pad * 2) / bh,
+      Math.max(this.freeWidth() - pad * 2, 80) / bw,
+      Math.max(this.freeHeight() - pad, 80) / bh,
     );
     const fitZoom = Math.max(zoom, 0.00001);
     this.lastFitZoom = fitZoom;
@@ -3158,8 +3663,16 @@ export class ThreeRenderer {
    *  Onion 0%); otherwise it tracks the user's slider. Call whenever the slider
    *  OR hasHighlight changes. */
   private applyHotEdgeOpacity(): void {
+    // Hundreds of lit edges read as separate strands; thousands (a hub's
+    // two-hop neighborhood) would merge into a solid block at that strength.
+    const lit = this.highlightLinks.size;
+    const crowding =
+      lit > HOT_EDGE_FULL_STRENGTH
+        ? Math.max(0.14, Math.sqrt(HOT_EDGE_FULL_STRENGTH / lit))
+        : 1;
     const hot = this.hasHighlight
-      ? Math.max(this.edgeOpacityMultiplier, HIGHLIGHT_EDGE_OPACITY_FLOOR)
+      ? Math.max(this.edgeOpacityMultiplier, HIGHLIGHT_EDGE_OPACITY_FLOOR) *
+        crowding
       : this.edgeOpacityMultiplier;
     if (this.edgeMaterial) this.edgeMaterial.uniforms.uHotOpacity.value = hot;
     if (this.superEdgeMaterial)
@@ -3173,6 +3686,7 @@ export class ThreeRenderer {
 
   zoomToFit(duration = 300): void {
     if (this.mode3d) {
+      this.fitOnSettle = !this.layoutSettled;
       const b = this.computeBounds3D();
       // Don't reframe off collapsed bounds (mid data-swap / reseed) — it would
       // plant the camera inside the graph. Skip; a later call reframes cleanly.
@@ -3216,6 +3730,7 @@ export class ThreeRenderer {
   }
 
   zoomToNodes(nodeIds: Iterable<string>, duration = 300): void {
+    this.fitOnSettle = false;
     if (this.mode3d) {
       let minX = Infinity,
         minY = Infinity,
@@ -3353,7 +3868,23 @@ export class ThreeRenderer {
 
   /** Tell the renderer which node is selected so +/- zoom can target it. */
   setSelectedNode(id: string | null): void {
+    const set = (on: boolean) => {
+      const i = this.selectedNodeIndex();
+      if (i < 0) return;
+      this.stateArray[i] = on
+        ? this.stateArray[i] | NODE_STATE_SELECTED
+        : this.stateArray[i] & ~NODE_STATE_SELECTED;
+    };
+    set(false);
     this.selectedNodeId = id;
+    set(true);
+    this.runNodeLabelCull();
+    if (this.nodeGeometry) {
+      (
+        this.nodeGeometry.getAttribute('aState') as BufferAttribute
+      ).needsUpdate = true;
+    }
+    this.requestRender();
   }
 
   resetCamera(duration = 300): void {
@@ -3449,6 +3980,10 @@ export class ThreeRenderer {
     // The halo overlay would write its glow colors into the id buffer; the
     // highlighted nodes are already pickable via the main pass's index.
     if (this.nodeHaloPoints) this.nodeHaloPoints.visible = false;
+    const glowWasVisible = this.glowPoints?.visible ?? false;
+    const pulsesWereVisible = this.pulses?.object.visible ?? false;
+    if (this.glowPoints) this.glowPoints.visible = false;
+    if (this.pulses) this.pulses.object.visible = false;
     // Same for the curved bulk edges + hot-edge glow ribbon: an edge passing
     // over a node would otherwise blend its colour into the id pixel and
     // corrupt the pick (the "click does nothing" bug).
@@ -3459,6 +3994,10 @@ export class ThreeRenderer {
 
     const dpr = renderer.getPixelRatio();
     const buf = renderer.getDrawingBufferSize(this.tmpVec2);
+    // The canvas changes resolution while moving; keep the target in step.
+    if (this.pickTarget.width !== buf.x || this.pickTarget.height !== buf.y) {
+      this.pickTarget.setSize(buf.x, buf.y);
+    }
     const px = Math.floor(screenX * dpr);
     // readRenderTargetPixels is bottom-up.
     const py = Math.floor(buf.y - screenY * dpr);
@@ -3498,6 +4037,8 @@ export class ThreeRenderer {
     if (this.curvedEdgeObject) this.curvedEdgeObject.visible = curvedWasVisible;
     if (this.hotEdgeMesh) this.hotEdgeMesh.visible = hotWasVisible;
     if (this.fgNodePoints) this.fgNodePoints.visible = fgWasVisible;
+    if (this.glowPoints) this.glowPoints.visible = glowWasVisible;
+    if (this.pulses) this.pulses.object.visible = pulsesWereVisible;
     renderer.setClearColor(this.bgColor, 1);
 
     const id =
@@ -3524,6 +4065,7 @@ export class ThreeRenderer {
     canvas.addEventListener(
       'wheel',
       (e) => {
+        this.lastInputAt = performance.now();
         if (this.mode3d) return; // OrbitControls dollies in 3D
         e.preventDefault();
         const cam = this.camera;
@@ -3543,7 +4085,7 @@ export class ThreeRenderer {
         this.autoFitTarget = null;
         this.camAnim = null;
         this.requestRender();
-        this.hideEdgesForInteraction();
+        this.noteMotion();
       },
       { passive: false, signal },
     );
@@ -3663,7 +4205,7 @@ export class ThreeRenderer {
           this.autoFitTarget = null;
           this.camAnim = null;
           this.requestRender();
-          this.hideEdgesForInteraction();
+          this.noteMotion();
           return;
         }
 
@@ -3680,6 +4222,7 @@ export class ThreeRenderer {
           x: e.clientX - rect.left,
           y: e.clientY - rect.top,
         };
+        this.lastInputAt = performance.now();
         // Hover cursor (only when not dragging/panning) — throttled.
         if (!pointerDown) {
           const now = performance.now();
@@ -3757,7 +4300,7 @@ export class ThreeRenderer {
             this.camera.position.y += panDy / this.camera.zoom;
             this.camera.updateProjectionMatrix();
             this.requestRender();
-            this.hideEdgesForInteraction();
+            this.noteMotion();
           }
         }
         lastX = e.clientX;
@@ -3904,28 +4447,32 @@ export class ThreeRenderer {
     controls.target.sub(pivot).applyQuaternion(q).add(pivot);
     controls.update();
     this.requestRender();
-    this.hideEdgesForInteraction();
+    this.noteMotion();
   }
 
-  /** Mark `idx` as the hovered node (grow it via NODE_STATE_HOVERED) and tell
-   *  the host. -1 clears. Cheap: flips one state bit per change, no O(n). */
+  /** Mark `idx` as the hovered node (grow it via NODE_STATE_HOVERED, unless a
+   *  redraw is too slow here) and tell the host. -1 clears. */
   private setHoveredNode(idx: number, sx: number, sy: number): void {
     if (idx === this.hoveredNodeIndex) return;
     const st = this.stateArray;
-    const prev = this.hoveredNodeIndex;
-    if (prev >= 0 && prev < this.nodeArray.length) {
-      st[prev] = Number(st[prev]) & ~NODE_STATE_HOVERED;
-    }
+    const prev = this.grownNodeIndex;
     this.hoveredNodeIndex = idx;
-    if (idx >= 0 && idx < this.nodeArray.length) {
-      st[idx] = Number(st[idx]) | NODE_STATE_HOVERED;
+    this.grownNodeIndex = this.hoverRedrawAffordable() ? idx : -1;
+    if (prev !== this.grownNodeIndex) {
+      if (prev >= 0 && prev < this.nodeArray.length) {
+        st[prev] = Number(st[prev]) & ~NODE_STATE_HOVERED;
+      }
+      const grown = this.grownNodeIndex;
+      if (grown >= 0 && grown < this.nodeArray.length) {
+        st[grown] = Number(st[grown]) | NODE_STATE_HOVERED;
+      }
+      if (this.nodeGeometry) {
+        (
+          this.nodeGeometry.getAttribute('aState') as BufferAttribute
+        ).needsUpdate = true;
+      }
+      this.requestRender();
     }
-    if (this.nodeGeometry) {
-      (
-        this.nodeGeometry.getAttribute('aState') as BufferAttribute
-      ).needsUpdate = true;
-    }
-    this.requestRender();
     this.callbacks.onNodeHover?.(
       idx >= 0 && idx < this.nodeArray.length
         ? this.nodeArray[idx].graphNode
@@ -3984,6 +4531,26 @@ export class ThreeRenderer {
     return this.highlightLinks.has(key) || this.traversalLitEdges.has(key);
   }
 
+  /** Per-node `nodeIsHot` as a flat flag array, filled from the (small) lit
+   *  sets. Lets the all-nodes and all-edges passes test a byte instead of
+   *  hashing an id string per node and per edge. */
+  private computeHotNodeFlags(): Uint8Array {
+    const n = this.nodeArray.length;
+    if (this.hotNodeFlags.length < n) this.hotNodeFlags = new Uint8Array(n);
+    const f = this.hotNodeFlags;
+    f.fill(0);
+    const mark = (ids: Set<string>) => {
+      for (const id of ids) {
+        const i = this.nodeIdToIndex.get(id);
+        if (i !== undefined) f[i] = 1;
+      }
+    };
+    mark(this.traversalLitNodes);
+    if (!this.traversalActive()) mark(this.highlightNodes);
+    return f;
+  }
+  private hotNodeFlags: Uint8Array = new Uint8Array(0);
+
   /** Repack the per-node `aState` attribute from current visibility +
    *  highlight, then flag it for GPU upload. O(n) but only on state change,
    *  never per frame — the shader does the per-frame sizing/dimming. */
@@ -4002,23 +4569,24 @@ export class ThreeRenderer {
     }
     const drawIdx = this.nodeDrawIndex;
     const haloIdx = this.nodeHaloDrawIndex;
+    const hot = this.hasHighlight ? this.computeHotNodeFlags() : null;
+    const selected = this.selectedNodeIndex();
     let dc = 0;
     let hc = 0;
     for (let i = 0; i < this.nodeArray.length; i++) {
       const node = this.nodeArray[i];
       // Under LOD, a node only draws when its community is expanded — except
       // highlighted nodes, which always show so search/chat focus survives.
-      const highlighted = this.hasHighlight && this.nodeIsHot(node.id);
+      const highlighted = hot !== null && hot[i] === 1;
       const visible =
         node.visible && (lodVis === null || highlighted || lodVis[i] === 1);
       let s = visible ? NODE_STATE_VISIBLE : 0;
-      if (this.hasHighlight && visible) {
-        s |= this.nodeIsHot(node.id)
-          ? NODE_STATE_HIGHLIGHTED
-          : NODE_STATE_DIMMED;
+      if (hot !== null && visible) {
+        s |= highlighted ? NODE_STATE_HIGHLIGHTED : NODE_STATE_DIMMED;
       }
       // Repacking must not drop the transient hover bit mid-hover.
-      if (i === this.hoveredNodeIndex) s |= NODE_STATE_HOVERED;
+      if (i === this.grownNodeIndex) s |= NODE_STATE_HOVERED;
+      if (i === selected) s |= NODE_STATE_SELECTED;
       st[i] = s;
       if (visible) drawIdx[dc++] = i;
       // Highlighted nodes also draw in the halo overlay pass (soft glow over
@@ -4034,8 +4602,25 @@ export class ThreeRenderer {
     if (this.nodeHaloGeometry) {
       this.setGeometryDrawIndex(this.nodeHaloGeometry, haloIdx, hc);
     }
+    this.fillGlowIndex();
     this.requestRender();
   }
+
+  /** Point the ambient-glow pass at the biggest visible nodes. */
+  private fillGlowIndex(): void {
+    if (!this.glowGeometry || this.liveGrowActive) return;
+    const limit = Math.min(
+      GLOW_MAX_NODES,
+      Math.ceil(this.nodeArray.length * 0.05),
+    );
+    let count = 0;
+    for (const i of this.getLabelOrder()) {
+      if (count >= limit || this.nodeArray[i].size < GLOW_MIN_SIZE) break;
+      if (this.stateArray[i] & NODE_STATE_VISIBLE) this.glowIndex[count++] = i;
+    }
+    this.setGeometryDrawIndex(this.glowGeometry, this.glowIndex, count);
+  }
+  private readonly glowIndex = new Uint32Array(GLOW_MAX_NODES);
 
   /** Entries in nodeDrawIndex currently submitted (the array may hold spare
    *  capacity past this count). Read by the incremental-append fast path to
@@ -4114,6 +4699,9 @@ export class ThreeRenderer {
   setThemeColors(): void {
     const themeColors = getGraphThemeColors();
     this.bgColor.set(themeColors.bg);
+    hexToRgb(themeColors.bg, this.bgColorRaw);
+    this.applyThemeUniforms();
+    this.restyleLabels();
     this.renderer?.setClearColor(this.bgColor, 1);
     this.requestRender();
   }
@@ -4392,6 +4980,14 @@ export class ThreeRenderer {
 
   setLayoutSettled(settled: boolean): void {
     this.layoutSettled = settled;
+    if (settled) {
+      this.lastInputAt = performance.now();
+      this.fadeRadius = 0;
+      if (this.fitOnSettle && this.mode3d) this.animateReframe3D();
+      this.fitOnSettle = false;
+      // Skipped while a live build streams in, so catch up now.
+      this.fillGlowIndex();
+    }
     // The post-build settle interpolation perpetually lags its target by a hair
     // (LIVE_INTERP_SLACK). On settle, land posArray on the final layout BEFORE
     // edges refresh / ambient captures its home, so nothing centers on the stale
@@ -4410,7 +5006,7 @@ export class ThreeRenderer {
     }
     // Refresh once on the transition so endpoints aren't left stale after the
     // throttle gate stops firing on settle.
-    if (this.edgeLines && !this.edgesHiddenForInteraction) {
+    if (this.edgeLines) {
       this.updateEdgePositions();
     }
     // Build the LOD super-graph from the now-stable centroids.
@@ -4498,7 +5094,7 @@ export class ThreeRenderer {
         (
           this.nodeGeometry.getAttribute('position') as BufferAttribute
         ).needsUpdate = true;
-        if (this.edgeLines && !this.edgesHiddenForInteraction) {
+        if (this.edgeLines) {
           this.updateEdgePositions();
         }
       }
@@ -4632,7 +5228,7 @@ export class ThreeRenderer {
       (
         this.nodeGeometry.getAttribute('position') as BufferAttribute
       ).needsUpdate = true;
-      if (this.edgeLines && !this.edgesHiddenForInteraction) {
+      if (this.edgeLines) {
         this.updateEdgePositions();
       }
       return;
@@ -4665,7 +5261,7 @@ export class ThreeRenderer {
     (
       this.nodeGeometry.getAttribute('position') as BufferAttribute
     ).needsUpdate = true;
-    if (this.edgeLines && !this.edgesHiddenForInteraction) {
+    if (this.edgeLines) {
       this.updateEdgePositions();
     }
   }
@@ -5010,7 +5606,7 @@ export class ThreeRenderer {
 
     if (enabled) {
       const { center, radius } = this.computeBounds3D();
-      const dist = Math.max(radius * 2.5, 10);
+      const dist = this.fitDistance(radius, 2.5);
       if (!this.perspCamera) {
         this.perspCamera = new PerspectiveCamera(
           this.fov,
@@ -5027,6 +5623,7 @@ export class ThreeRenderer {
         .copy(center)
         .add(new Vector3().setFromSpherical(sph));
       this.perspCamera.updateProjectionMatrix();
+      this.applyViewInset();
 
       const controls = new OrbitControls(this.perspCamera, renderer.domElement);
       controls.enableDamping = true;
@@ -5050,7 +5647,10 @@ export class ThreeRenderer {
         if (this.mode3dAutoRotate) this.set3DAutoRotate(false, true);
       });
       // Any camera change (orbit, damping step, auto-rotate) requests a frame.
-      controls.addEventListener('change', () => this.requestRender());
+      controls.addEventListener('change', () => {
+        this.noteMotion();
+        this.requestRender();
+      });
       controls.update();
       this.controls = controls;
 
@@ -5198,7 +5798,10 @@ export class ThreeRenderer {
       this.liveCamRadius +
       (rawTarget - this.liveCamRadius) * LIVE_CAM_RADIUS_SMOOTH;
     this.liveCamRadius = Math.max(this.liveCamRadius, smoothed);
-    const desiredDist = Math.max(this.liveCamRadius * LIVE_CAM_DIST_MULT, 10);
+    const desiredDist = this.fitDistance(
+      this.liveCamRadius,
+      LIVE_CAM_DIST_MULT,
+    );
 
     const a = LIVE_CAM_FOLLOW;
     const tgt = this.controls.target;
@@ -5275,7 +5878,7 @@ export class ThreeRenderer {
       f.cy += (b.center.y - f.cy) * rl;
       f.cz += (b.center.z - f.cz) * rl;
     }
-    const desiredDist = Math.max(f.smoothR * LIVE_CAM_DIST_MULT, 10);
+    const desiredDist = this.fitDistance(f.smoothR, LIVE_CAM_DIST_MULT);
     const a = 0.06;
     const tgt = this.controls.target;
     tgt.x += (f.cx - tgt.x) * a;
@@ -5313,7 +5916,7 @@ export class ThreeRenderer {
    *  current view direction. */
   private reframe3D(b: { center: Vector3; radius: number }): void {
     if (!this.controls || !this.perspCamera) return;
-    const dist = Math.max(b.radius * 2.5, 10);
+    const dist = this.fitDistance(b.radius, 2.5);
     const dir = new Vector3().subVectors(
       this.perspCamera.position,
       this.controls.target,
@@ -5638,11 +6241,7 @@ export class ThreeRenderer {
     // redraw + camera ease are skipped on intervening frames).
     const f = ++this.liveGrowFrame;
     const heavy = n > 4000;
-    if (
-      this.edgeLines &&
-      !this.edgesHiddenForInteraction &&
-      (!heavy || f % 2 === 0)
-    ) {
+    if (this.edgeLines && (!heavy || f % 2 === 0)) {
       this.updateEdgePositions();
     }
     // Keep the growing graph framed with a GENTLE eased follow (no per-frame
@@ -5700,7 +6299,7 @@ export class ThreeRenderer {
     ).needsUpdate = true;
     // Throttled edge refresh (mirrors markPositionsDirty) — O(edges) per frame is
     // the expensive part on big graphs; positions still ease every frame.
-    if (this.edgeLines && !this.edgesHiddenForInteraction) {
+    if (this.edgeLines) {
       if (now - this.lastEdgeRedraw >= this.bp.edgeRedrawInterval) {
         this.updateEdgePositions();
       }
@@ -5855,30 +6454,25 @@ export class ThreeRenderer {
   ): void {
     if (!this.edgeGeometry) return;
     const startM = this.edges.length;
-    for (const gl of allLinks) {
-      const sId =
-        typeof gl.source === 'string' ? gl.source : (gl.source as GraphNode).id;
-      const tId =
-        typeof gl.target === 'string' ? gl.target : (gl.target as GraphNode).id;
-      const key = `${sId}-${gl.label}-${tId}`;
-      if (this.edgeKeySet.has(key)) continue;
-      const si = this.nodeIdToIndex.get(sId);
-      const ti = this.nodeIdToIndex.get(tId);
-      if (si === undefined || ti === undefined) continue; // endpoint not in yet
-      this.edgeKeySet.add(key);
+    const waiting = this.liveWaitingLinks;
+    this.liveWaitingLinks = [];
+    const append = (gl: GraphLink): void => {
+      const si = this.nodeIdToIndex.get(endpointId(gl.source));
+      const ti = this.nodeIdToIndex.get(endpointId(gl.target));
+      if (si === undefined || ti === undefined) {
+        this.liveWaitingLinks.push(gl); // endpoint not in yet
+        return;
+      }
+      if (!this.isNewEdge(si, ti, gl.label)) return;
       const m = this.edges.length;
       if (m + 1 > this.edgeCapacity) this.growEdgeBuffers(m + 1);
-      this.edges.push({
-        sourceId: sId,
-        targetId: tId,
-        sourceIdx: si,
-        targetIdx: ti,
-        key: `${sId}-${tId}`,
-        label: gl.label,
-        graphLink: gl,
-        color: linkColors.get(gl.label) ?? '#3b4048',
-      });
-    }
+      this.edges.push(
+        new GraphEdge(si, ti, gl, linkColors.get(gl.label) ?? '#3b4048'),
+      );
+    };
+    const from = Math.max(0, this.liveLinkTracker.suffixStart(allLinks));
+    if (from > 0) waiting.forEach(append);
+    for (let i = from; i < allLinks.length; i++) append(allLinks[i]);
     if (this.edges.length === startM) return;
     const col = this.edgeColorArray;
     for (let i = startM; i < this.edges.length; i++) {

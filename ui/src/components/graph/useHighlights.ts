@@ -17,14 +17,7 @@
 import { useMemo } from 'react';
 import type Graph from 'graphology';
 import type { GraphNode, GraphLink, FilterState } from './types';
-
-/** Extract a string ID from a link endpoint (handles string, number, and object forms). */
-function endpointId(endpoint: string | number | GraphNode | undefined): string {
-  if (typeof endpoint === 'string') return endpoint;
-  if (typeof endpoint === 'object' && endpoint !== null)
-    return (endpoint as GraphNode).id;
-  return String(endpoint);
-}
+import { edgeKey, getAdjacency } from './adjacency';
 
 /**
  * The result when there is no search query and no selection — shared,
@@ -50,10 +43,10 @@ const EMPTY_HIGHLIGHTS: {
  * Compute highlight sets (nodes, links, labels) and a hop-distance map based on
  * the current search query, selected node, hop depth, and filter state.
  *
- * Adjacency is built from `allLinks` filtered by `filterState.hiddenLinkTypes`
- * and excluding links whose endpoints belong to hidden node types — but only
- * LAZILY, once a query or selection exists. With neither, nothing O(N+E) runs
- * and the stable `EMPTY_HIGHLIGHTS` is returned.
+ * Adjacency (see adjacency.ts) leaves out hidden link types and links whose
+ * endpoints belong to hidden node types, and is only built once something is
+ * selected. With no query or selection nothing O(N+E) runs and the stable
+ * `EMPTY_HIGHLIGHTS` is returned.
  */
 export function useHighlights(
   _graph: Graph,
@@ -76,56 +69,27 @@ export function useHighlights(
   // the O(N+E) precomputation below needs to run.
   const active = !!searchQuery || !!selectedNodeId;
 
-  // Build a node-type lookup so we can filter out hidden endpoint types.
-  // Lazy: only when a query/selection exists (null otherwise, at O(1) cost).
-  const nodeTypeMap = useMemo(() => {
-    if (!active) return null;
-    const map = new Map<string, string>();
-    for (const node of allNodes) {
-      map.set(node.id, node.type);
-    }
-    return map;
-  }, [allNodes, active]);
-
-  // Build adjacency from allLinks, respecting filter state. Lazy like
-  // nodeTypeMap; cached across renders while inputs are stable, so typing in
-  // the search box doesn't rebuild it per keystroke.
-  const adjacency = useMemo(() => {
-    if (!nodeTypeMap) return null;
-    const map = new Map<string, { neighbor: string; linkKey: string }[]>();
-    for (const link of allLinks) {
-      // Skip hidden link types.
-      if (filterState.hiddenLinkTypes.has(link.label)) continue;
-
-      const sourceId = endpointId(link.source);
-      const targetId = endpointId(link.target);
-
-      // Skip links where either endpoint is a hidden node type.
-      const sourceType = nodeTypeMap.get(sourceId);
-      const targetType = nodeTypeMap.get(targetId);
-      if (sourceType && filterState.hiddenNodeTypes.has(sourceType)) continue;
-      if (targetType && filterState.hiddenNodeTypes.has(targetType)) continue;
-
-      const linkKey = `${sourceId}-${targetId}`;
-      if (!map.has(sourceId)) map.set(sourceId, []);
-      if (!map.has(targetId)) map.set(targetId, []);
-      map.get(sourceId)!.push({ neighbor: targetId, linkKey });
-      map.get(targetId)!.push({ neighbor: sourceId, linkKey });
-    }
-    return map;
-  }, [
-    allLinks,
-    filterState.hiddenLinkTypes,
-    filterState.hiddenNodeTypes,
-    nodeTypeMap,
-  ]);
+  // Neighbour lists for the selection walk. Lazy (built on the first
+  // selection) and cached per link array, so later selections reuse it.
+  const hasSelection = !!selectedNodeId;
+  const adjacency = useMemo(
+    () => (hasSelection ? getAdjacency(allNodes, allLinks, filterState) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only these two filters shape the adjacency
+    [
+      hasSelection,
+      allNodes,
+      allLinks,
+      filterState.hiddenLinkTypes,
+      filterState.hiddenNodeTypes,
+    ],
+  );
 
   // Compute highlights via search and/or BFS from selected node.
   return useMemo(() => {
     // No query, no selection → the loops below would produce empty sets.
     // Return the shared stable empties so per-batch nodes/links identity
     // changes during live indexing don't re-fire downstream effects.
-    if (!active || !adjacency) return EMPTY_HIGHLIGHTS;
+    if (!active) return EMPTY_HIGHLIGHTS;
 
     const highlightNodes = new Set<string>();
     const highlightLinks = new Set<string>();
@@ -154,38 +118,36 @@ export function useHighlights(
       highlightNodes.add(selectedNodeId);
       labelNodes.add(selectedNodeId);
       hopMap.set(selectedNodeId, 0);
-      let frontier = new Set<string>([selectedNodeId]);
-      for (let depth = 0; depth < hops && frontier.size > 0; depth++) {
-        const nextFrontier = new Set<string>();
-        frontier.forEach((nodeId) => {
-          const edges = adjacency.get(nodeId);
-          if (!edges) return;
-          edges.forEach(({ neighbor, linkKey }) => {
-            highlightLinks.add(linkKey);
-            if (!highlightNodes.has(neighbor)) {
-              nextFrontier.add(neighbor);
-              hopMap.set(neighbor, depth + 1);
+      const start = adjacency?.indexOf.get(selectedNodeId);
+      if (adjacency && start !== undefined) {
+        const { ids, offsets, neighbors, edges } = adjacency;
+        const reached = new Set<number>([start]);
+        let frontier = [start];
+        for (let depth = 0; depth < hops && frontier.length > 0; depth++) {
+          const next: number[] = [];
+          for (const n of frontier) {
+            for (let k = offsets[n]; k < offsets[n + 1]; k++) {
+              const m = neighbors[k];
+              if (!reached.has(m)) {
+                reached.add(m);
+                next.push(m);
+                hopMap.set(ids[m], depth + 1);
+              }
+              if (depth < labelDepth) labelNodes.add(ids[m]);
             }
-            highlightNodes.add(neighbor);
-            if (depth < labelDepth) {
-              labelNodes.add(neighbor);
+          }
+          frontier = next;
+        }
+        // Light every edge BETWEEN reached nodes, not just the edge that first
+        // reached each one: otherwise the outermost nodes look unconnected to
+        // each other until the hop depth is raised.
+        for (const n of reached) {
+          highlightNodes.add(ids[n]);
+          for (let k = offsets[n]; k < offsets[n + 1]; k++) {
+            if (reached.has(neighbors[k])) {
+              highlightLinks.add(edgeKey(adjacency, edges[k]));
             }
-          });
-        });
-        frontier = nextFrontier;
-      }
-
-      // Close the neighborhood: the BFS above only highlights the edge that
-      // first *reached* each node, so the outermost (frontier) nodes end up
-      // with a single edge and everything they connect to within the selected
-      // set is left dark — they look unconnected until you raise the hop depth.
-      // Add every edge BETWEEN two highlighted nodes so the neighborhood shows
-      // all its internal structure at the current hop count.
-      for (const nodeId of highlightNodes) {
-        const edges = adjacency.get(nodeId);
-        if (!edges) continue;
-        for (const { neighbor, linkKey } of edges) {
-          if (highlightNodes.has(neighbor)) highlightLinks.add(linkKey);
+          }
         }
       }
     }

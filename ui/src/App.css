@@ -29,6 +29,7 @@
 }
 
 .graph-viewport {
+  --graph-top: calc(56px + env(safe-area-inset-top, 0px));
   flex: 1;
   position: relative;
   min-width: 0;
@@ -36,12 +37,317 @@
   touch-action: none;
 }
 
+/* Dot grid over the canvas, as on opentrace.ai. A CSS layer rather than part of
+   the scene, so it costs the graph renderer nothing. */
+.graph-viewport::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-image: radial-gradient(
+    var(--graph-dot, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 20px 20px;
+}
+
+/* ── Floating cards ────────────────────────────────────────────────────
+   Every panel over the graph shares this shell: solid surface, hairline,
+   16px corners. Solid on purpose: blurring a moving WebGL canvas behind a
+   panel is one of the most expensive things a phone GPU can be asked to do. */
+.side-panel,
+.chat-panel,
+.help-drawer,
+.settings-drawer {
+  position: absolute;
+  top: 72px;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card, 1rem);
+  box-shadow: var(--shadow-xl);
+}
+
+.chat-panel,
+.help-drawer,
+.settings-drawer {
+  right: 16px;
+  bottom: 16px;
+  max-width: calc(100% - 32px);
+}
+
+/* ── Top bar buttons ─────────────────────────────────────────────────── */
+.header-logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.header-logo--clickable {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.header-logo img {
+  height: 26px;
+  width: auto;
+}
+
+.header-repo {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+}
+
+.toolbar-btn {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.toolbar-btn:hover:not(:disabled),
+.toolbar-btn.active {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.toolbar-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.toolbar-pill {
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 18px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.toolbar-pill:hover {
+  background: var(--accent);
+}
+
+.toolbar-pill--cta {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.toolbar-pill--cta:hover {
+  background: color-mix(in oklch, var(--primary) 88%, var(--background));
+}
+
+.toolbar-ask-mobile {
+  display: none;
+}
+
+/* ── Graph dock: views, zoom and settings in one bar ─────────────────── */
+.graph-dock {
+  position: absolute;
+  bottom: 16px;
+  left: calc((100% - var(--right-panel-inset, 0px)) / 2);
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: var(--shadow-xl);
+}
+
+.graph-dock-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.view-preset-bar,
+.graph-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.view-preset-chip {
+  height: 34px;
+  padding: 0 14px;
+  background: none;
+  border: none;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.view-preset-chip:hover {
+  color: var(--foreground);
+}
+
+.view-preset-chip.active {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.graph-control-btn {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.graph-control-btn:hover,
+.graph-control-btn--active {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.graph-menu-wrap {
+  position: relative;
+}
+
+.graph-menu {
+  position: absolute;
+  right: -5px;
+  bottom: calc(100% + 14px);
+  min-width: 250px;
+  padding: 6px;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-xl);
+}
+
+.graph-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.graph-menu-item:hover {
+  background: var(--accent);
+}
+
+.graph-menu-item svg {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+.graph-menu-check {
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--ring);
+}
+
+/* ── Status line (counts) ────────────────────────────────────────────── */
+.graph-status {
+  position: absolute;
+  left: 20px;
+  bottom: 26px;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.graph-status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+  border-radius: 50%;
+  background: var(--ring);
+}
+
+.version-footer {
+  position: fixed;
+  left: 20px;
+  bottom: 8px;
+  z-index: 4;
+  font-size: 0.65rem;
+  color: var(--muted-foreground);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* With a right-hand panel open there may be no room beside the dock. */
+.app-body:not(:has(.graph-status)):has(.chat-panel, .help-drawer)
+  ~ .version-footer,
+.app-body:not(:has(.graph-status)) ~ .settings-drawer ~ .version-footer {
+  display: none;
+}
+
+/* Keyboard focus is the brand orange everywhere. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 /* Refresh-error banner (Fix #2).
  * Surfaces graph-fetch failures without unmounting the previously
  * rendered graph. Positioned over the canvas; dismissable. */
 .refresh-error-banner {
   position: absolute;
-  top: 64px;
+  top: 72px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 20;
@@ -113,33 +419,6 @@
 /* Toolbar layout & search styles are now in @opentrace/components (GraphToolbar) */
 /* GraphBadge styles are now in @opentrace/components */
 
-.add-repo-btn {
-  margin-left: auto;
-  pointer-events: auto;
-  background: color-mix(in oklch, var(--card) 80%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
-  color: var(--muted-foreground);
-  width: 36px;
-  height: 36px;
-  border-radius: calc(var(--radius) + 2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.add-repo-btn:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
-  color: var(--primary);
-  border-color: color-mix(in oklch, var(--primary) 30%, transparent);
-}
-
-.add-repo-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
 /* FilterPanel styles are now in @opentrace/components */
 
 /* Empty state overlay */
@@ -161,7 +440,7 @@
 
 .empty-state-header-title {
   font-size: 1.1rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
   letter-spacing: -0.02em;
   opacity: 0.8;
@@ -187,8 +466,8 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: var(--side-panel-width, 220px);
-  right: 0;
+  left: 332px;
+  right: var(--right-panel-inset, 0px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -218,7 +497,7 @@
 .empty-state-content h1 {
   margin: 0;
   font-size: 1.8rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
   letter-spacing: -0.02em;
 }
@@ -238,7 +517,7 @@
   background: var(--primary);
   color: var(--primary-foreground);
   border: none;
-  border-radius: calc(var(--radius) + 2px);
+  border-radius: 999px;
   padding: 12px 24px;
   font-size: 0.95rem;
   font-weight: 500;
@@ -268,7 +547,7 @@
   width: 32px;
   height: 32px;
   border: 3px solid color-mix(in oklch, var(--primary) 20%, transparent);
-  border-top-color: var(--primary);
+  border-top-color: var(--ring);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -306,50 +585,13 @@
   color: var(--muted-foreground) !important;
 }
 
-/* Graph Controls (zoom in/out/fit) */
-.graph-controls {
-  position: absolute;
-  bottom: 20px;
-  /* Sit clear of the right-hand chat / help overlay when one is open. */
-  right: calc(24px + var(--right-panel-inset, 0px));
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-
-/* Desktop: hide mobile-only graph control buttons */
-.graph-controls-trigger,
-.graph-controls-fullscreen {
-  display: none;
-}
-
-.graph-controls-items {
-  display: contents;
-}
-
-.graph-control-btn {
-  width: 36px;
-  height: 36px;
-  background: color-mix(in oklch, var(--background) 85%, transparent);
-  backdrop-filter: blur(8px);
-  border: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
-  border-radius: calc(var(--radius) + 2px);
-  color: var(--muted-foreground);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
 /* Large-graph notice: edges start hidden past the auto-hide threshold; the
    pill explains why and offers an in-place re-enable. */
 .graph-edges-hidden-pill {
   position: absolute;
-  top: 52px;
-  left: 50%;
+  top: 72px;
+  /* Centered between the left card and any right-hand panel. */
+  left: calc((100% + 316px - var(--right-panel-inset, 0px)) / 2);
   transform: translateX(-50%);
   z-index: 6;
   display: flex;
@@ -357,9 +599,8 @@
   gap: 10px;
   padding: 6px 8px 6px 14px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--background) 82%, transparent);
+  background: var(--card);
   border: 1px solid var(--border);
-  backdrop-filter: blur(6px);
   color: var(--muted-foreground);
   font-size: 0.8rem;
   white-space: nowrap;
@@ -393,7 +634,7 @@
    while an index job runs but no nodes have streamed in yet. */
 .graph-fetching-overlay {
   position: absolute;
-  inset: 0;
+  inset: 0 var(--right-panel-inset, 0px) 0 316px;
   z-index: 5;
   display: flex;
   flex-direction: column;
@@ -412,7 +653,7 @@
 .graph-fetching-overlay__text {
   color: var(--muted-foreground);
   font-size: 0.9rem;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.02em;
 }
 
@@ -428,85 +669,9 @@
   }
 }
 
-/* View-preset chips pinned to the graph's top-right edge. The vertical
-   offset is set inline by ViewPresetBar (it measures the toolbar's right-side
-   content). As the window narrows the bar RESHAPES instead of dropping:
-   4-chip row → 2×2 grid → vertical column → only then below the toolbar
-   (the --under mode, whose offset clears the whole toolbar box). */
-.view-preset-bar {
-  position: absolute;
-  right: 12px;
-  /* Above the fixed toolbar (z 20) so the chips receive clicks while sharing
-     its row; below dropdown menus (z 50). */
-  z-index: 30;
-  display: flex;
-  gap: 6px;
-}
-
-.view-preset-bar--grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.view-preset-bar--grid .view-preset-chip {
-  justify-content: flex-start;
-}
-
-.view-preset-bar--column {
-  flex-direction: column;
-  align-items: flex-end;
-}
-
-/* Every shape keeps the chip labels visible (user preference) — compaction
-   changes the ARRANGEMENT, never the text. */
-
-.view-preset-chip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  background: color-mix(in oklch, var(--background) 85%, transparent);
-  backdrop-filter: blur(8px);
-  border: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
-  border-radius: calc(var(--radius) + 2px);
-  color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.view-preset-chip:hover {
-  color: var(--foreground);
-  border-color: color-mix(in oklch, var(--border) 60%, transparent);
-}
-
-.view-preset-chip.active {
-  color: var(--primary);
-  border-color: color-mix(in oklch, var(--primary) 55%, transparent);
-  background: color-mix(in oklch, var(--primary) 12%, var(--background));
-}
-
-.graph-control-btn:hover {
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
-  color: var(--primary);
-  border-color: color-mix(in oklch, var(--primary) 30%, transparent);
-}
-
-.graph-control-btn:active {
-  background: color-mix(in oklch, var(--primary) 18%, transparent);
-}
-
-.graph-control-btn--active {
-  background: color-mix(in oklch, var(--primary) 20%, transparent);
-  border-color: color-mix(in oklch, var(--primary) 50%, transparent);
-  color: var(--primary);
-}
-
 .panel-header {
   padding: 16px 20px;
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -565,87 +730,6 @@
   padding: 20px;
 }
 
-/* Settings toggle */
-.export-db-btn {
-  pointer-events: auto;
-  background: color-mix(in oklch, var(--card) 80%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
-  color: var(--muted-foreground);
-  width: 36px;
-  height: 36px;
-  border-radius: calc(var(--radius) + 2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.export-db-btn:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
-  color: var(--primary);
-  border-color: color-mix(in oklch, var(--primary) 30%, transparent);
-}
-
-.export-db-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-.settings-toggle-btn {
-  pointer-events: auto;
-  background: color-mix(in oklch, var(--card) 80%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
-  color: var(--muted-foreground);
-  width: 36px;
-  height: 36px;
-  border-radius: calc(var(--radius) + 2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.settings-toggle-btn:hover {
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
-  color: var(--primary);
-  border-color: color-mix(in oklch, var(--primary) 30%, transparent);
-}
-
-.settings-toggle-btn.active {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border-color: var(--primary);
-}
-
-.help-toggle-btn {
-  pointer-events: auto;
-  background: color-mix(in oklch, var(--card) 80%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
-  color: var(--muted-foreground);
-  width: 36px;
-  height: 36px;
-  border-radius: calc(var(--radius) + 2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.help-toggle-btn:hover {
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
-  color: var(--primary);
-  border-color: color-mix(in oklch, var(--primary) 30%, transparent);
-}
-
-.help-toggle-btn.active {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border-color: var(--primary);
-}
-
 /* Help dropdown menu */
 .help-menu-container {
   position: relative;
@@ -659,7 +743,7 @@
   z-index: 50;
   min-width: 200px;
   background: var(--popover, var(--card));
-  border: 1px solid color-mix(in oklch, var(--border) 60%, transparent);
+  border: 1px solid var(--border);
   border-radius: calc(var(--radius) + 2px);
   box-shadow:
     0 4px 12px rgba(0, 0, 0, 0.15),
@@ -711,106 +795,9 @@
   margin: 4px 0;
 }
 
-/* GitHub Star Button */
-.github-star-btn {
-  pointer-events: auto;
-  background: var(--contrast);
-  border: 1px solid var(--contrast);
-  color: var(--contrast-foreground);
-  height: 36px;
-  padding: 0 12px;
-  border-radius: calc(var(--radius) + 2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: all 0.2s;
-  text-decoration: none;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.github-star-btn:hover {
-  background: color-mix(in oklch, var(--contrast) 85%, black);
-  border-color: color-mix(in oklch, var(--contrast) 85%, black);
-}
-
-/* Vaults Button — same shape as the star button, fits the toolbar theme */
-.vaults-btn {
-  pointer-events: auto;
-  background: color-mix(in oklch, var(--card) 80%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 60%, transparent);
-  color: var(--muted-foreground);
-  width: 36px;
-  height: 36px;
-  border-radius: calc(var(--radius) + 2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.vaults-btn:hover {
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
-  border-color: color-mix(in oklch, var(--primary) 30%, transparent);
-  color: var(--primary);
-}
-
-.vaults-btn-active {
-  background: color-mix(in oklch, var(--primary) 18%, transparent);
-  border-color: color-mix(in oklch, var(--primary) 50%, transparent);
-  color: var(--primary);
-}
-
 /* Chat Panel */
-.chat-toggle-btn {
-  pointer-events: auto;
-  background: color-mix(in oklch, var(--card) 80%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
-  color: var(--muted-foreground);
-  width: 36px;
-  height: 36px;
-  border-radius: calc(var(--radius) + 2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.chat-toggle-btn:hover {
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
-  color: var(--primary);
-  border-color: color-mix(in oklch, var(--primary) 30%, transparent);
-}
-
-.chat-toggle-btn.active {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border-color: var(--primary);
-}
-
 .chat-panel {
-  /* Floats over the full-width graph (like the left side panel) with a
-   * translucent, blurred background so the graph shines through. */
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  background: color-mix(in oklch, var(--background) 60%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-left: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
-  display: flex;
-  flex-direction: column;
   z-index: 10;
-  padding-top: 64px;
-  /* Clamp so a stored width wider than the current viewport can't hide the
-   * left-edge resize handle. The stored value persists — CSS renders the
-   * clamped size until there's room again. */
-  max-width: 100%;
 }
 
 @keyframes slideInRight {
@@ -838,14 +825,6 @@
   line-height: 1.4;
 }
 
-.message.user {
-  align-self: flex-end;
-  max-width: 85%;
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border-bottom-right-radius: 2px;
-}
-
 .message.ai {
   align-self: stretch;
   background: transparent;
@@ -858,20 +837,19 @@
   flex-direction: column;
   align-self: flex-end;
   align-items: flex-end;
-  max-width: 85%;
+  max-width: 88%;
   background: transparent;
   color: inherit;
   padding: 0;
   gap: 4px;
-  border-bottom-right-radius: 0;
 }
 
 .message.user > .message-content {
   padding: 10px 14px;
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border-radius: calc(var(--radius) + 4px);
-  border-bottom-right-radius: 2px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  border-radius: 14px;
+  border-bottom-right-radius: 4px;
   max-width: 100%;
   box-sizing: border-box;
 }
@@ -896,11 +874,6 @@
 }
 
 /* When editing, expand the user message to the full chat-panel width */
-.message.user:has(.message-edit-form) {
-  align-self: stretch;
-  max-width: 100%;
-}
-
 .message.user:has(.message-edit-form) > .message-content {
   width: 100%;
   padding: 0;
@@ -1005,7 +978,7 @@
 
 .chat-input-area {
   padding: 16px 20px 24px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1016,7 +989,6 @@
   inset: 0;
   z-index: 50;
   background: color-mix(in oklch, var(--background) 85%, transparent);
-  backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1043,7 +1015,7 @@
   width: 100%;
   box-sizing: border-box;
   background: color-mix(in oklch, var(--card) 50%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--foreground);
   padding: 8px 12px;
@@ -1107,7 +1079,7 @@
   color: var(--muted-foreground) !important;
   border: 1px solid var(--border) !important;
   font-size: 1.25rem !important;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 36px;
   border-radius: var(--radius);
   cursor: pointer;
@@ -1166,8 +1138,8 @@
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  background: rgba(239, 68, 68, 0.15);
-  color: #f87171;
+  background: color-mix(in oklch, var(--destructive) 15%, transparent);
+  color: var(--destructive);
   font-size: 0.8rem;
   border-radius: var(--radius);
 }
@@ -1175,7 +1147,7 @@
 .image-error-banner button {
   background: none !important;
   border: none;
-  color: #f87171 !important;
+  color: var(--destructive) !important;
   font-size: 1rem;
   padding: 0 !important;
   cursor: pointer;
@@ -1196,7 +1168,7 @@
   flex-shrink: 0;
   border-radius: var(--radius);
   overflow: hidden;
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  border: 1px solid var(--border);
 }
 
 .image-preview-thumb img {
@@ -1257,8 +1229,8 @@
   gap: 6px;
   padding: 6px 10px;
   border-radius: var(--radius);
-  background: color-mix(in oklch, var(--bg-secondary) 60%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  background: color-mix(in oklch, var(--secondary) 60%, transparent);
+  border: 1px solid var(--border);
   font-size: 12px;
   max-width: 200px;
 }
@@ -1281,8 +1253,8 @@
   flex-shrink: 0;
   border-radius: var(--radius);
   overflow: hidden;
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
-  background: color-mix(in oklch, var(--bg-secondary) 60%, transparent);
+  border: 1px solid var(--border);
+  background: color-mix(in oklch, var(--secondary) 60%, transparent);
 }
 
 .file-preview-content {
@@ -1302,7 +1274,7 @@
 
 .file-preview-name {
   font-size: 9px;
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1352,6 +1324,9 @@
 }
 
 .api-key-config {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   padding: 40px 24px;
   text-align: center;
 }
@@ -1376,32 +1351,6 @@
 .loading-msg {
   font-style: italic;
   opacity: 0.7;
-}
-
-/* Logo in header */
-.header-logo {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  pointer-events: auto;
-}
-
-.header-logo--clickable {
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  border-radius: 8px;
-  transition: opacity 0.15s;
-}
-
-.header-logo--clickable:hover {
-  opacity: 0.7;
-}
-
-.header-logo img {
-  height: 28px;
-  width: auto;
 }
 
 /* ── Reset Confirm Modal ─────────────────────── */
@@ -1432,7 +1381,7 @@
 
 .btn-cta--destructive {
   background: var(--destructive);
-  color: white;
+  color: var(--destructive-foreground);
 }
 
 .btn-cta--destructive:hover:not(:disabled) {
@@ -1511,168 +1460,6 @@
   cursor: not-allowed;
 }
 
-/* Theme selector */
-.theme-selector-wrapper {
-  position: relative;
-  pointer-events: auto;
-}
-
-.theme-toggle-btn {
-  background: color-mix(in oklch, var(--card) 80%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
-  color: var(--muted-foreground);
-  width: 36px;
-  height: 36px;
-  border-radius: calc(var(--radius) + 2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.theme-toggle-btn:hover {
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
-  color: var(--primary);
-  border-color: color-mix(in oklch, var(--primary) 30%, transparent);
-}
-
-.theme-toggle-btn.active {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border-color: var(--primary);
-}
-
-.theme-dropdown {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  min-width: 180px;
-  background: var(--card);
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
-  border-radius: calc(var(--radius) + 2px);
-  box-shadow: 0 8px 24px -4px hsl(0 0% 0% / 0.3);
-  padding: 4px;
-  z-index: 200;
-  animation: dropdownFadeIn 0.15s ease-out;
-}
-
-@keyframes dropdownFadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.theme-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 7px 12px;
-  background: none;
-  border: none;
-  border-radius: var(--radius);
-  color: var(--card-foreground);
-  font-size: 0.8rem;
-  cursor: pointer;
-  transition: background 0.1s;
-  text-align: left;
-}
-
-.theme-option:hover {
-  background: color-mix(in oklch, var(--accent) 50%, transparent);
-}
-
-.theme-option.selected {
-  color: var(--primary);
-  font-weight: 500;
-}
-
-.theme-option svg {
-  color: var(--primary);
-  flex-shrink: 0;
-}
-
-/* Light/dark toggle row */
-.mode-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 7px 12px;
-  background: none;
-  border: none;
-  border-radius: var(--radius);
-  color: var(--card-foreground);
-  font-size: 0.8rem;
-  cursor: pointer;
-  transition: background 0.1s;
-}
-
-.mode-toggle-row:hover {
-  background: color-mix(in oklch, var(--accent) 50%, transparent);
-}
-
-.mode-toggle-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.toggle-track {
-  position: relative;
-  width: 32px;
-  height: 18px;
-  background: var(--muted);
-  border-radius: 9px;
-  transition: background 0.2s;
-  flex-shrink: 0;
-}
-
-.toggle-track.on {
-  background: var(--primary);
-}
-
-.toggle-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  background: var(--card);
-  border-radius: 50%;
-  transition: transform 0.2s;
-  box-shadow: 0 1px 2px hsl(0 0% 0% / 0.15);
-}
-
-.toggle-track.on .toggle-thumb {
-  transform: translateX(14px);
-}
-
-.theme-dropdown-divider {
-  height: 1px;
-  background: color-mix(in oklch, var(--border) 40%, transparent);
-  margin: 4px 8px;
-}
-
-/* Version footer */
-.version-footer {
-  position: fixed;
-  bottom: 8px;
-  right: 12px;
-  z-index: 1001;
-  font-size: 0.65rem;
-  color: var(--muted-foreground);
-  opacity: 0.5;
-  pointer-events: none;
-  font-variant-numeric: tabular-nums;
-}
-
 .copyright-footer {
   position: fixed;
   bottom: 8px;
@@ -1688,27 +1475,72 @@
 
 /* ── Tablet + Mobile (≤ 1024px) ── */
 @media (max-width: 1024px) {
-  .legend {
-    left: max(24px, env(safe-area-inset-left));
-    bottom: max(20px, env(safe-area-inset-bottom));
+  .header-repo {
+    display: none;
   }
 
-  .graph-controls {
-    right: max(24px, env(safe-area-inset-right));
-    bottom: max(20px, env(safe-area-inset-bottom));
+  .toolbar-ask-mobile {
+    display: block;
+    height: 40px;
+    padding: 0 16px;
   }
 
-  /* The view-preset bar drops to a full-width row under the toolbar on narrow
-     screens; move the "edges hidden" pill below it so they don't overlap, and
-     cap its width so the long count doesn't run off-screen. */
+  .ot-persistent-mobile .github-star-btn {
+    display: none;
+  }
+
+  /* Actions become labelled rows inside the menu */
+  .ot-toolbar-nav .toolbar-btn,
+  .ot-toolbar-nav .add-repo-btn {
+    width: 100%;
+    height: auto;
+    min-height: 44px;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 10px;
+    color: var(--foreground);
+    font-size: 0.9rem;
+    font-weight: 500;
+    text-align: left;
+  }
+
+  /* "Ask" is already in the bar */
+  .ot-toolbar-nav .chat-toggle-btn {
+    display: none;
+  }
+
+  .ot-toolbar-nav .help-menu-container {
+    width: 100%;
+  }
+
+  .ot-toolbar-nav .help-dropdown {
+    position: static;
+    box-shadow: none;
+    border: none;
+    background: none;
+    min-width: 0;
+    padding: 0 0 4px 22px;
+    animation: none;
+  }
+
+  .ot-toolbar-nav .help-dropdown-item {
+    min-height: 40px;
+  }
+
+  .ot-toolbar-nav .job-minimized-bar {
+    margin-left: 0;
+  }
+
   .graph-edges-hidden-pill {
-    top: 116px;
-    max-width: calc(100vw - 24px);
+    left: 50%;
+    top: calc(68px + env(safe-area-inset-top, 0px));
+    max-width: calc(100% - 24px);
     font-size: 0.75rem;
   }
 
-  /* Truncate the message with an ellipsis so "Show edges" + × stay INSIDE the
-     capped pill instead of sticking out past its edge. */
+  /* Truncate the message so "Show edges" + × stay inside the pill. */
   .graph-edges-hidden-pill > span {
     min-width: 0;
     overflow: hidden;
@@ -1720,33 +1552,32 @@
     flex-shrink: 0;
   }
 
-  /* Collapse graph controls into a single button with popup */
-  .graph-controls-trigger,
-  .graph-controls-fullscreen {
-    display: flex;
+  .graph-dock {
+    bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    max-width: calc(100% - 16px);
   }
 
-  /* A clean right-aligned 3-column grid that flows all controls left-to-right
-     (there are ~9, so 3 columns tile them into a tidy 3×3 block; the old
-     nth-child hacks assumed 4 and left a ragged, staircased layout). Columns
-     are `auto` so they match the 44px touch-target button width — a fixed 36px
-     was narrower than the buttons, so they overlapped/touched. Items div is
-     always rendered open. */
-  .graph-controls-items {
-    display: grid;
-    grid-template-columns: repeat(3, auto);
-    justify-content: end;
-    gap: 8px;
+  .view-preset-chip,
+  .graph-control-btn {
+    height: 40px;
+  }
+
+  .graph-control-btn {
+    width: 40px;
+  }
+
+  .graph-menu-item {
+    min-height: 44px;
+  }
+
+  .empty-state-overlay--inline,
+  .graph-fetching-overlay {
+    left: 0;
+    right: 0;
   }
 
   .version-footer {
-    right: max(12px, env(safe-area-inset-right));
-    bottom: max(8px, env(safe-area-inset-bottom));
-  }
-
-  .copyright-footer {
-    left: max(12px, env(safe-area-inset-left));
-    bottom: max(8px, env(safe-area-inset-bottom));
+    display: none;
   }
 
   .empty-state-header {
@@ -1754,100 +1585,7 @@
     left: max(20px, env(safe-area-inset-left));
   }
 
-  /* Style all action buttons as full-width menu rows */
-  .ot-toolbar-nav .add-repo-btn,
-  .ot-toolbar-nav .export-db-btn,
-  .ot-toolbar-nav .chat-toggle-btn,
-  .ot-toolbar-nav .settings-toggle-btn,
-  .ot-toolbar-nav .help-toggle-btn,
-  .ot-toolbar-nav .theme-toggle-btn {
-    width: auto;
-    height: auto;
-    padding: 10px 16px;
-    border: none;
-    border-radius: 0;
-    background: transparent;
-    color: var(--foreground);
-    justify-content: flex-start;
-    gap: 10px;
-    font-size: 14px;
-    font-weight: 500;
-  }
-
-  .ot-toolbar-nav .add-repo-btn:hover,
-  .ot-toolbar-nav .export-db-btn:hover,
-  .ot-toolbar-nav .chat-toggle-btn:hover,
-  .ot-toolbar-nav .settings-toggle-btn:hover,
-  .ot-toolbar-nav .help-toggle-btn:hover,
-  .ot-toolbar-nav .theme-toggle-btn:hover {
-    background: var(--accent);
-    color: var(--foreground);
-    border-color: transparent;
-  }
-
-  .ot-toolbar-nav .chat-toggle-btn.active,
-  .ot-toolbar-nav .settings-toggle-btn.active,
-  .ot-toolbar-nav .help-toggle-btn.active,
-  .ot-toolbar-nav .theme-toggle-btn.active {
-    background: color-mix(in oklch, var(--primary) 15%, transparent);
-    color: var(--primary);
-  }
-
-  /* Sub-menu toggle buttons need full width inside their wrappers */
-  .ot-toolbar-nav .theme-toggle-btn,
-  .ot-toolbar-nav .help-toggle-btn {
-    width: 100%;
-  }
-
-  /* Theme selector inline in dropdown */
-  .ot-toolbar-nav .theme-selector-wrapper {
-    width: 100%;
-  }
-
-  .ot-toolbar-nav .theme-dropdown {
-    position: static;
-    box-shadow: none;
-    border: none;
-    border-top: 1px solid var(--border);
-    border-radius: 0;
-    margin-top: 4px;
-  }
-
-  .ot-toolbar-nav .add-repo-btn {
-    margin-left: 0;
-  }
-
-  /* Help menu: make container full-width and dropdown static in burger */
-  .ot-toolbar-nav .help-menu-container {
-    width: 100%;
-  }
-
-  .ot-toolbar-nav .help-dropdown {
-    position: static;
-    box-shadow: none;
-    border: none;
-    border-top: 1px solid var(--border);
-    border-radius: 0;
-    margin-top: 4px;
-    min-width: 0;
-    animation: none;
-  }
-
-  .ot-toolbar-nav .help-dropdown-item {
-    padding: 10px 16px 10px 28px;
-    font-size: 14px;
-  }
-
-  /* Job minimized bar as menu row */
-  .ot-toolbar-nav .job-minimized-bar {
-    margin-left: 0;
-    border-radius: 0;
-    border: none;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-  }
-
-  /* Chat panel: vertical split on tablet/mobile (graph on top, chat below) */
+  /* Chat / help: a sheet below the graph */
   .app-body--mobile-split {
     flex-direction: column;
   }
@@ -1856,75 +1594,50 @@
     flex: none;
   }
 
-  .app-body--mobile-split .chat-panel {
+  .app-body--mobile-split .chat-panel,
+  .app-body--mobile-split .help-drawer {
     position: relative !important;
+    inset: auto;
     width: 100% !important;
+    max-width: none;
     flex: 1;
-    flex-shrink: 1;
     min-height: 0;
-    z-index: auto;
-    border-left: none;
-    border-top: 1px solid var(--border);
-    padding-top: 0;
-    padding-bottom: max(0px, env(safe-area-inset-bottom));
-    /* Stacked below the graph on mobile — nothing behind it, so keep it opaque. */
-    background: var(--background);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
+    box-shadow: none;
   }
 
-  .chat-input-area {
-    padding: 12px 16px 20px;
-  }
-
-  .api-key-config {
-    padding: 30px 20px;
-  }
-
-  /* Hide the desktop side panel on tablet/mobile */
+  /* The side panel opens from the menu as a full-screen sheet */
   .side-panel {
     display: none;
   }
 
-  /* Show as full-width overlay when opened from burger menu */
   .side-panel.side-panel--mobile-open {
     display: flex;
     position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    inset: 0;
     width: 100% !important;
+    height: auto;
+    max-height: none;
     z-index: 50;
-    padding-top: max(0px, env(safe-area-inset-top));
-    background: var(--background);
-    border-right: none;
-    backdrop-filter: none;
-  }
-
-  .side-panel--mobile-open .side-panel-tabs {
-    padding-top: 8px;
+    padding-top: env(safe-area-inset-top, 0px);
+    border: none;
+    border-radius: 0;
   }
 }
 
-/* ── Mobile (≤ 640px): tighter spacing, icon-only logo ── */
+/* ── Phones (≤ 640px): tighter spacing ── */
 @media (max-width: 640px) {
-  .version-footer {
+  .graph-control-btn--wide-only,
+  .graph-dock-divider {
     display: none;
   }
 
-  /* Hide legend on small screens — info is available in filter panel */
-  .legend {
-    display: none;
+  .view-preset-chip {
+    padding: 0 11px;
   }
 
-  /* Graph control buttons: 44px touch targets */
-  .graph-control-btn {
-    width: 44px;
-    height: 44px;
-  }
-
-  /* Filter items: larger touch targets */
   .filter-item {
     padding: 8px 6px;
     min-height: 44px;
@@ -1935,30 +1648,16 @@
     height: 28px;
   }
 
-  .filter-dot {
-    width: 10px;
-    height: 10px;
-  }
-
-  /* Chat panel: tighter spacing on mobile */
   .panel-header {
     padding: 12px 16px;
   }
 
   .messages {
-    padding: 12px 14px;
+    padding: 14px 16px;
   }
 
   .chat-input-area {
-    padding: 10px 12px calc(16px + max(0px, env(safe-area-inset-bottom)));
-  }
-
-  .message {
-    font-size: 0.85rem;
-  }
-
-  .message.user {
-    max-width: 90%;
+    padding: 10px 12px 14px;
   }
 
   .empty-chat {

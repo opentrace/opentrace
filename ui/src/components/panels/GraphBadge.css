@@ -15,53 +15,16 @@
  */
 
 .graph-badge {
-  font-size: 0.75rem;
-  color: var(--muted-foreground);
-  background: color-mix(in oklch, var(--background) 85%, transparent);
-  backdrop-filter: blur(8px);
-  height: 36px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 14px;
-  border-radius: calc(var(--radius) + 2px);
-  border: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
-  pointer-events: auto;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .graph-badge-rendered {
-  font-weight: 600;
   color: var(--foreground);
-}
-
-.graph-badge-total {
-  color: var(--muted-foreground);
-  font-weight: 400;
-}
-
-.graph-badge-sep {
-  margin: 0 3px;
-}
-
-/* ── Compact badge (1100px–1300px) ──────────── */
-@media (max-width: 1300px) and (min-width: 1100px) {
-  .graph-badge-total,
-  .graph-badge-label {
-    display: none;
-  }
-
-  .graph-badge {
-    gap: 4px;
-    padding: 0 10px;
-  }
-}
-
-/* ── Hidden badge (1025px–1099px) ───────────── */
-/* Below 1024px the toolbar collapses to burger dropdown where the
-   badge reappears as a full-width menu row, so we stop hiding at 1025px. */
-@media (max-width: 1099px) and (min-width: 1025px) {
-  .graph-badge {
-    display: none;
-  }
 }

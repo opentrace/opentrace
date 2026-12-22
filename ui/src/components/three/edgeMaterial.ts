@@ -29,16 +29,21 @@
  * fat lines (Line2/LineMaterial) are a possible follow-up for small graphs.
  */
 
-import { ShaderMaterial, NormalBlending } from 'three';
+import { Color, ShaderMaterial, NormalBlending, Vector2 } from 'three';
 
 const VERTEX_SHADER = /* glsl */ `
   attribute vec3 aColor;
   attribute float aAlpha;
   uniform float uDepthBias;
+  uniform vec3 uHotColor;
+  uniform vec2 uFadeRange;   // view depth where fading starts / ends (3D)
+  uniform float uFadeAmount; // 0 = off
   varying vec3 vColor;
   varying float vAlpha;
   void main() {
-    vColor = aColor;
+    // Lit edges carry the absolute (1 + alpha) encoding; they take the
+    // selection color here, so a highlight never re-uploads edge colors.
+    vColor = aAlpha > 1.0 ? uHotColor : aColor;
     vAlpha = aAlpha;
     // 3D: edge endpoints sit exactly AT node centers, so with LessEqual depth
     // the line paints across the node disc ("edges shining through nodes").
@@ -49,6 +54,9 @@ const VERTEX_SHADER = /* glsl */ `
     // far plane and they vanish. 0 in 2D (depth test is off there).
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     mv.z -= uDepthBias;
+    if (aAlpha <= 1.0) {
+      vAlpha *= 1.0 - uFadeAmount * smoothstep(uFadeRange.x, uFadeRange.y, -mv.z);
+    }
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -80,6 +88,9 @@ export function createEdgeMaterial(): ShaderMaterial {
       uOpacity: { value: 1 },
       uHotOpacity: { value: 1 },
       uDepthBias: { value: 0 },
+      uHotColor: { value: new Color('#f97316') },
+      uFadeRange: { value: new Vector2(0, 1) },
+      uFadeAmount: { value: 0 },
     },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,

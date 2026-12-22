@@ -34,14 +34,14 @@
   border-radius: calc(var(--radius) - 2px);
   color: var(--primary-foreground);
   font-size: 0.7rem;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .edge-detail-label {
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
 }
 
@@ -55,7 +55,7 @@
   padding: 16px;
   border-radius: var(--radius);
   background: color-mix(in oklch, var(--accent) 20%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 20%, transparent);
+  border: 1px solid var(--border);
 }
 
 .edge-endpoint {
@@ -66,7 +66,7 @@
   padding: 10px 12px;
   border-radius: var(--radius);
   background: color-mix(in oklch, var(--background) 80%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   cursor: pointer;
   transition: all 0.15s;
   text-align: left;
@@ -85,7 +85,7 @@
   border-radius: calc(var(--radius) - 2px);
   color: var(--primary-foreground);
   font-size: 0.65rem;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -115,14 +115,14 @@
 
 .edge-arrow-label {
   font-size: 0.7rem;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.03em;
 }
 
 /* ── Edge properties ── */
 .edge-props-section {
   margin-top: 20px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-top: 1px solid var(--border);
   padding-top: 16px;
 }
 
@@ -130,7 +130,7 @@
   margin: 0 0 12px 0;
   font-size: 0.85rem;
   color: var(--muted-foreground);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .edge-patch {
@@ -144,7 +144,7 @@
   font-size: 0.75rem;
   line-height: 1.5;
   background: color-mix(in oklch, var(--background) 90%, var(--foreground));
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow-x: auto;
   white-space: pre;
@@ -155,7 +155,7 @@
 /* ── Node property sections ── */
 .edge-node-section {
   margin-top: 20px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-top: 1px solid var(--border);
   padding-top: 16px;
 }
 
@@ -163,7 +163,7 @@
   margin: 0 0 12px 0;
   font-size: 0.85rem;
   color: var(--muted-foreground);
-  font-weight: 600;
+  font-weight: 500;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -183,7 +183,7 @@
 .edge-ids-footer {
   margin-top: 24px;
   padding-top: 12px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-top: 1px solid var(--border);
 }
 
 .edge-ids-footer .detail-row {

@@ -156,8 +156,11 @@ export default function GraphToolbar({
   );
 
   const suggestions = useMemo(
-    () => filterSuggestions(searchSuggestions ?? [], searchQuery),
-    [searchSuggestions, searchQuery],
+    () =>
+      showAutocomplete
+        ? filterSuggestions(searchSuggestions ?? [], searchQuery)
+        : [],
+    [showAutocomplete, searchSuggestions, searchQuery],
   );
 
   // Close autocomplete on outside click
@@ -259,7 +262,7 @@ export default function GraphToolbar({
       <div className="ot-search-container">
         <input
           type="text"
-          placeholder="Search nodes..."
+          placeholder="Search functions, files, classes"
           value={searchQuery}
           onChange={(e) => {
             onSearchQueryChange(e.target.value);
@@ -273,10 +276,11 @@ export default function GraphToolbar({
           aria-expanded={showAutocomplete && suggestions.length > 0}
           aria-autocomplete="list"
           aria-controls={dropdownId}
+          aria-label="Search nodes"
           autoComplete="off"
         />
         <div className="ot-search-params">
-          <label htmlFor={`ot-hops-input-${id}`}>Hops:</label>
+          <label htmlFor={`ot-hops-input-${id}`}>Hops</label>
           <div className="ot-hops-stepper">
             <button
               type="button"

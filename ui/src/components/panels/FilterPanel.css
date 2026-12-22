@@ -17,21 +17,21 @@
 /* Filter Panel — content-only (positioning handled by SidePanel) */
 .filter-panel {
   overflow-y: auto;
-  padding: 0 0 80px;
+  padding: 0 0 10px;
 }
 
 .filter-section {
-  padding: 0 14px;
+  padding: 0 18px;
 }
 
 .filter-section:first-child {
-  padding-top: 8px;
+  padding-top: 14px;
 }
 
 .filter-section + .filter-section {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
 
 .filter-section-header {
@@ -62,10 +62,8 @@
 }
 
 .filter-section-title {
-  font-size: 0.7rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: 0.8rem;
+  font-weight: 500;
   color: var(--muted-foreground);
   cursor: pointer;
   user-select: none;
@@ -75,8 +73,8 @@
 .filter-toggle-all {
   background: none;
   border: none;
-  font-size: 0.65rem;
-  color: var(--primary);
+  font-size: 0.76rem;
+  color: var(--link, var(--ring));
   cursor: pointer;
   padding: 2px 4px;
   border-radius: var(--radius);
@@ -84,7 +82,7 @@
 }
 
 .filter-toggle-all:hover {
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
+  background: color-mix(in oklch, var(--ring) 12%, transparent);
 }
 
 .filter-list {
@@ -101,7 +99,7 @@
   border-radius: var(--radius);
   cursor: pointer;
   transition: background 0.1s;
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   color: var(--foreground);
 }
 
@@ -136,8 +134,8 @@
 
 .filter-line {
   width: 14px;
-  height: 3px;
-  border-radius: 1.5px;
+  height: 2px;
+  border-radius: 1px;
   flex-shrink: 0;
   transition: background-color 0.15s;
 }
@@ -151,7 +149,8 @@
 }
 
 .filter-count {
-  font-size: 0.7rem;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -215,7 +214,7 @@
 }
 
 .filter-subitem {
-  font-size: 0.72rem !important;
+  font-size: 0.8rem !important;
 }
 
 .filter-dot--small {

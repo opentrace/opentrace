@@ -31,7 +31,7 @@
 .detail-name {
   flex: 1;
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
   min-width: 0;
   overflow: hidden;
@@ -45,7 +45,7 @@
   border-radius: calc(var(--radius) - 2px);
   color: var(--primary-foreground);
   font-size: 0.7rem;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -65,10 +65,8 @@
 
 .detail-row .label {
   font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--muted-foreground);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .detail-row .value {
@@ -81,16 +79,14 @@
 .detail-id-footer {
   margin-top: 24px;
   padding-top: 12px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-top: 1px solid var(--border);
 }
 
 .detail-id-footer .label {
   display: block;
   font-size: 0.65rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--muted-foreground);
-  font-weight: 600;
+  font-weight: 500;
   margin-bottom: 4px;
 }
 
@@ -104,7 +100,7 @@
 
 .properties-section {
   margin-top: 24px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-top: 1px solid var(--border);
   padding-top: 16px;
 }
 
@@ -112,7 +108,7 @@
   margin: 0 0 16px 0;
   font-size: 0.85rem;
   color: var(--muted-foreground);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* Enrichment pips — sits directly below the header row */
@@ -184,7 +180,7 @@
 /* Source code viewer */
 .source-section {
   margin-top: 24px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-top: 1px solid var(--border);
   padding-top: 16px;
 }
 
@@ -192,7 +188,7 @@
   margin: 0 0 12px 0;
   font-size: 0.85rem;
   color: var(--muted-foreground);
-  font-weight: 600;
+  font-weight: 500;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -233,7 +229,7 @@
   color: var(--muted-foreground);
   padding: 6px 12px;
   background: color-mix(in oklch, var(--accent) 30%, transparent);
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 15%, transparent);
+  border-bottom: 1px solid var(--border);
 }
 
 .source-code {
@@ -299,7 +295,7 @@
 .preview-tab-bar {
   display: flex;
   gap: 0;
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-bottom: 1px solid var(--border);
   margin-bottom: 0;
 }
 
@@ -323,7 +319,7 @@
 
 .preview-tab.active {
   color: var(--primary);
-  border-bottom-color: var(--primary);
+  border-bottom-color: var(--ring);
 }
 
 /* The `.pr-body-content` wrapper box for PR-body / markdown-source views lives
@@ -333,7 +329,7 @@
 /* ── Node Edges section ── */
 .node-edges-section {
   margin-top: 24px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-top: 1px solid var(--border);
   padding-top: 16px;
 }
 
@@ -341,7 +337,7 @@
   margin: 0 0 12px 0;
   font-size: 0.85rem;
   color: var(--muted-foreground);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .node-edges-list {
@@ -355,7 +351,7 @@
   align-items: center;
   border-radius: var(--radius);
   background: color-mix(in oklch, var(--accent) 15%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 15%, transparent);
+  border: 1px solid var(--border);
   transition: all 0.15s;
   width: 100%;
   overflow: hidden;
@@ -397,7 +393,7 @@
   color: var(--muted-foreground);
   background: transparent;
   border: none;
-  border-left: 1px solid color-mix(in oklch, var(--border) 15%, transparent);
+  border-left: 1px solid var(--border);
   transition: all 0.15s;
   padding: 0;
 }
@@ -410,7 +406,7 @@
 .node-edge-direction {
   flex-shrink: 0;
   font-size: 0.8rem;
-  font-weight: 600;
+  font-weight: 500;
   width: 16px;
   text-align: center;
   opacity: 0.6;
@@ -430,7 +426,7 @@
   border-radius: calc(var(--radius) - 2px);
   color: var(--primary-foreground);
   font-size: 0.6rem;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -441,7 +437,7 @@
   border-radius: calc(var(--radius) - 2px);
   color: var(--primary-foreground);
   font-size: 0.55rem;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
 }

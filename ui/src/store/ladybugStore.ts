@@ -25,6 +25,8 @@
  * zip archive for cross-tool portability.
  */
 
+import { EdgeTable, Interner } from '../components/graph/edgeTable';
+import { NO_GRAPH_LIMIT } from '../config/graphLimits';
 import { deflateSync, inflateSync, zipSync, unzipSync } from 'fflate';
 import {
   tableToIPC,
@@ -276,12 +278,24 @@ function generateSourceTextCSV(
   return lines.join('\n');
 }
 
+/** The id nearly every pipeline relationship has. It repeats both node ids
+ *  (long paths) and the engine keeps a copy per direction, so on a 370k-edge
+ *  repo it cost well over 100 MB. Rows whose id has this form store it empty,
+ *  and reads rebuild it. */
+function defaultRelId(source: string, type: string, target: string): string {
+  return `${source}->${type}->${target}`;
+}
+
 function generateRelCSV(rels: ImportBatchRequest['relationships']): string {
   const lines = ['from,to,id,type,properties'];
   for (const rel of rels) {
     const props = JSON.stringify(rel.properties ?? {});
+    const id =
+      rel.id === defaultRelId(rel.source_id, rel.type, rel.target_id)
+        ? ''
+        : rel.id;
     lines.push(
-      [rel.source_id, rel.target_id, rel.id, rel.type, props]
+      [rel.source_id, rel.target_id, id, rel.type, props]
         .map(csvEscape)
         .join(','),
     );
@@ -291,6 +305,21 @@ function generateRelCSV(rels: ImportBatchRequest['relationships']): string {
 
 /** Maximum rows per COPY FROM call. Keeps peak CSV string + WASM allocation bounded. */
 const FLUSH_CHUNK_SIZE = 500;
+
+/** Rows per relationship COPY. Relationship rows are small and uniform (two
+ *  ids, a key, a type, a short JSON blob), so far more fit in the same memory
+ *  as a node chunk, and each COPY carries a large fixed cost: at 500 rows,
+ *  writing Grafana's ~372k relationships took ~750 COPYs and ~30 s. */
+const REL_FLUSH_CHUNK_SIZE = 20_000;
+
+/** Most node ids spelled out in one query. Both ends of an edge are matched, so
+ *  the list goes in twice; past this, reading the edges as row offsets and
+ *  filtering here is far cheaper. */
+const MAX_IDS_IN_QUERY = 2_000;
+
+/** Nodes + edges above which a full load leaves properties out and reads edges
+ *  as row offsets (see getLargeGraph). */
+const LEAN_LOAD_ABOVE = 50_000;
 
 /** Encode a CSV string to UTF-8 bytes for FS.writeFile.
  *  Emscripten's string writeFile can produce misaligned WASM accesses
@@ -648,11 +677,15 @@ export class LadybugGraphStore implements GraphStore {
   private pendingSnippetIds = new Set<string>();
 
   // --- Visualization limits ---
-  // Match SettingsDrawer's DEFAULT_MAX_* and serverStore. Kept above typical
-  // graph sizes so a graph isn't silently truncated (orphaning nodes whose
-  // edges get cut). Lowerable in Settings for very large browser-indexed graphs.
-  private maxVisNodes = 50000;
-  private maxVisEdges = 50000;
+  // Applied to full loads. Unlimited unless set in Settings (config/graphLimits).
+  private maxVisNodes = NO_GRAPH_LIMIT;
+  private maxVisEdges = NO_GRAPH_LIMIT;
+
+  /** Node limit for search results. Their queries list every matching id, so
+   *  unlike a full load they can't grow without bound. */
+  private get maxSearchNodes(): number {
+    return Math.min(this.maxVisNodes, 50_000);
+  }
 
   // Accumulated node-id set for the current progressive-load session. Seeded by
   // fetchGraphSkeleton, extended by each fetchGraphPage, and used to decide
@@ -1060,130 +1093,11 @@ export class LadybugGraphStore implements GraphStore {
       );
     }
 
-    // Two large-graph strategies, depending on which cap is binding:
-    //
-    //  (a) Nodes don't fit (totalNodes > maxVisNodes): fetch a stratified
-    //      sample of nodes first, then keep only edges that connect two
-    //      sampled nodes. Guarantees every visible edge has both endpoints
-    //      in the node set.
-    //
-    //  (b) Nodes fit but edges don't: fetch ALL nodes, then sample
-    //      edges among them up to maxVisEdges. Without this, the
-    //      edges-first path would silently cap visible nodes to the
-    //      edge endpoints — surprising to users who bumped the node
-    //      cap explicitly to see more nodes.
-    if (isLarge && totalNodes > this.maxVisNodes) {
-      // Strategy (a): stratified per-type sampling.
-      //
-      // Each non-empty node type gets a fair share of `maxVisNodes`.
-      // Small types take their full count and leave room for larger
-      // ones, so a tiny Repository (1) doesn't burn a 143-slot share.
-      // Result: the sampled subgraph contains Functions, Classes,
-      // Files, etc. in roughly equal numbers — not whatever type the
-      // DB happens to surface first in iteration order.
-      const typeCounts: { type: NodeType; count: number }[] = [];
-      for (const row of countRows as Record<string, unknown>[]) {
-        const count = Number(row.cnt ?? 0);
-        if (count > 0) {
-          typeCounts.push({ type: row.type as NodeType, count });
-        }
-      }
-      // Allocate by ascending count: small types take what they have,
-      // leftover capacity gets re-divided among the remaining (bigger)
-      // types each iteration.
-      typeCounts.sort((a, b) => a.count - b.count);
-      let remaining = this.maxVisNodes;
-      const allocations = new Map<NodeType, number>();
-      for (let i = 0; i < typeCounts.length; i++) {
-        const evenShare = Math.floor(remaining / (typeCounts.length - i));
-        const take = Math.min(typeCounts[i].count, evenShare);
-        allocations.set(typeCounts[i].type, take);
-        remaining -= take;
-      }
-
-      const nodes: GraphNode[] = [];
-      const nodeIdSet = new Set<string>();
-      for (const [type, take] of allocations) {
-        if (take <= 0) continue;
-        const rows = await this.query(
-          `MATCH (n:${type}) RETURN ${typedReturnClause(type)} LIMIT ${take}`,
-        );
-        for (const r of rows as Record<string, unknown>[]) {
-          const id = String(r.id);
-          nodes.push({
-            id,
-            type: String(r.type),
-            name: String(r.name),
-            properties: rowToProperties(r),
-          });
-          nodeIdSet.add(id);
-        }
-      }
-
-      // Fetch only edges whose endpoints are both in the sample, capped at
-      // maxVisEdges — pushed into the query so the DB never materializes the
-      // full RELATES set (can be 100k+ on large repos) just to discard it.
-      const sampledIds = [...nodeIdSet].map((id) => `'${esc(id)}'`).join(', ');
-      const relRows =
-        nodeIdSet.size > 0
-          ? await this.query(
-              `MATCH (a)-[r:RELATES]->(b) ` +
-                `WHERE a.id IN [${sampledIds}] AND b.id IN [${sampledIds}] ` +
-                `RETURN a.id AS source, b.id AS target, r.type AS type, r.properties AS properties ` +
-                `LIMIT ${this.maxVisEdges}`,
-            )
-          : [];
-      const links: GraphLink[] = [];
-      for (const r of relRows as Record<string, string>[]) {
-        if (!nodeIdSet.has(r.source) || !nodeIdSet.has(r.target)) continue;
-        links.push({
-          source: r.source,
-          target: r.target,
-          label: r.type,
-          properties: parseProps(r.properties),
-        });
-        if (links.length >= this.maxVisEdges) break;
-      }
-
-      return { nodes, links };
-    }
-
-    if (isLarge) {
-      // Strategy (b): nodes-first. Fetch every node (it fits), then
-      // sample edges and keep only those whose endpoints are in the
-      // node set. The endpoint filter is essentially a no-op here
-      // (every node is in the set) but matches the (a) path's shape.
-      const nodeRows = await this.query(unionAllNodes());
-      const nodes: GraphNode[] = (nodeRows as Record<string, unknown>[]).map(
-        (r) => {
-          const id = String(r.id);
-          const type = String(r.type);
-          const cached = this.nodeCache.get(id);
-          return {
-            id,
-            type,
-            name: String(r.name),
-            properties:
-              cached?.properties ?? subtypeProperties(type, r.subtype),
-          };
-        },
-      );
-
-      const relRows = await this.query(
-        `MATCH (a)-[r:RELATES]->(b) ` +
-          `RETURN a.id AS source, b.id AS target, r.type AS type, r.properties AS properties ` +
-          `LIMIT ${this.maxVisEdges}`,
-      );
-      const links: GraphLink[] = (relRows as Record<string, string>[]).map(
-        (r) => ({
-          source: r.source,
-          target: r.target,
-          label: r.type,
-          properties: parseProps(r.properties),
-        }),
-      );
-
-      return { nodes, links };
+    if (isLarge || totalNodes + totalEdges > LEAN_LOAD_ABOVE) {
+      const typeCounts = (countRows as Record<string, unknown>[])
+        .map((r) => ({ type: r.type as NodeType, count: Number(r.cnt ?? 0) }))
+        .filter((t) => t.count > 0);
+      return this.getLargeGraph(typeCounts);
     }
 
     // Small graph — fetch everything via UNION ALL (id/type/name/subtype;
@@ -1216,6 +1130,132 @@ export class LadybugGraphStore implements GraphStore {
     );
 
     return { nodes, links };
+  }
+
+  /**
+   * Load a big graph, up to the visualization limits.
+   *
+   * Edges are read as pairs of row offsets, one node-type pair at a time, and
+   * turned back into ids here. Asking the engine for ids would copy two long
+   * paths per edge through three threads; filtering by id would put every
+   * sampled id into the query text, twice. On Grafana (140k nodes, 360k edges)
+   * those cost gigabytes.
+   *
+   * Like the live build, this returns only what the canvas needs: per-node and
+   * per-edge properties are fetched when something is selected.
+   */
+  private async getLargeGraph(
+    typeCounts: { type: NodeType; count: number }[],
+  ): Promise<GraphData> {
+    // Share the node limit between the types, smallest first, so a type that
+    // doesn't need its share leaves room for the bigger ones. The sample then
+    // has some of everything rather than whatever the DB returns first. When
+    // all nodes fit, every type simply gets its full count.
+    const nodes: GraphNode[] = [];
+    const idAt = new Map<NodeType, string[]>();
+    let remaining = this.maxVisNodes;
+    const ascending = [...typeCounts].sort((a, b) => a.count - b.count);
+    for (const [i, { type, count }] of ascending.entries()) {
+      const take = Math.min(
+        count,
+        Math.floor(remaining / (ascending.length - i)),
+      );
+      remaining -= take;
+      if (take <= 0) continue;
+      const subtype = SUBTYPE_COLUMNS[type];
+      const rows = await this.query(
+        `MATCH (n:${type}) RETURN offset(id(n)) AS o, n.id AS id, n.name AS name, ` +
+          `${subtype ? `n.${subtype}` : `''`} AS subtype LIMIT ${take}`,
+      );
+      const ids: string[] = [];
+      for (const r of rows) {
+        const node: GraphNode = {
+          id: String(r.id),
+          type,
+          name: String(r.name),
+        };
+        const properties = subtypeProperties(type, r.subtype);
+        if (properties) node.properties = properties;
+        nodes.push(node);
+        ids[Number(r.o)] = node.id;
+      }
+      idAt.set(type, ids);
+    }
+
+    let links = await this.linksBetween(idAt);
+    // Over the edge limit: keep an even sample, not just the first type pairs.
+    if (links.length > this.maxVisEdges) {
+      const step = links.length / this.maxVisEdges;
+      const all = links;
+      links = Array.from(
+        { length: this.maxVisEdges },
+        (_, i) => all[Math.floor(i * step)],
+      );
+    }
+    return { nodes, links };
+  }
+
+  /** Every distinct edge between the given nodes, which are listed per type by
+   *  row offset. */
+  private async linksBetween(
+    idAt: Map<string, string[]>,
+  ): Promise<GraphLink[]> {
+    const links: GraphLink[] = [];
+    for (const [from, to] of REL_PAIRS) {
+      const sources = idAt.get(from);
+      const targets = idAt.get(to);
+      if (!sources || !targets) continue;
+      const rows = await this.query(
+        `MATCH (a:${from})-[r:RELATES]->(b:${to}) ` +
+          `RETURN offset(id(a)) AS s, offset(id(b)) AS t, r.type AS type`,
+      );
+      // The same call or import can be stored more than once.
+      const seen = new EdgeTable();
+      const labels = new Interner();
+      for (const r of rows) {
+        const [s, t] = [Number(r.s), Number(r.t)];
+        const source = sources[s];
+        const target = targets[t];
+        if (source === undefined || target === undefined) continue;
+        if (seen.add(s, t, labels.indexOf(String(r.type))) > 1) continue;
+        links.push({ source, target, label: String(r.type) });
+      }
+    }
+    return links;
+  }
+
+  /** Every edge between the nodes in `ids`. */
+  private async linksAmong(ids: Set<string>): Promise<GraphLink[]> {
+    if (ids.size > MAX_IDS_IN_QUERY) {
+      const types = new Set<string>();
+      for (const id of ids) {
+        const type = this.nodeTypeMap.get(id);
+        if (type) types.add(type);
+      }
+      const idAt = new Map<string, string[]>();
+      for (const type of types) {
+        const wanted: string[] = [];
+        for (const r of await this.query(
+          `MATCH (n:${type}) RETURN offset(id(n)) AS o, n.id AS id`,
+        )) {
+          const id = String(r.id);
+          if (ids.has(id)) wanted[Number(r.o)] = id;
+        }
+        idAt.set(type, wanted);
+      }
+      return this.linksBetween(idAt);
+    }
+    const idList = [...ids].map((id) => `'${esc(id)}'`).join(', ');
+    const rows = await this.query(
+      `MATCH (a)-[r:RELATES]->(b) WHERE a.id IN [${idList}] AND b.id IN [${idList}] ` +
+        `RETURN a.id AS source, b.id AS target, r.type AS type, r.properties AS properties`,
+    );
+    return (rows as Record<string, string>[]).map((r) => ({
+      source: r.source,
+      target: r.target,
+      label: r.type,
+      properties: parseProps(r.properties),
+    }));
   }
 
   // ─── Progressive ("dynamic") loading ──────────────────────────────────
@@ -1502,15 +1542,18 @@ export class LadybugGraphStore implements GraphStore {
             // Neighbor properties come from the JS-side cache (typed columns
             // vary per type, so we can't select them in a cross-type query)
             const cached = this.nodeCache.get(row.id);
+            const [source, target] = outgoing
+              ? [row.fromId, row.id]
+              : [row.id, row.fromId];
             results.push({
               fromId: row.fromId,
               neighborId: row.id,
               neighborName: row.name,
               neighborProps: cached?.properties,
-              relId: row.rel_id,
+              relId: row.rel_id || defaultRelId(source, row.rel_type, target),
               relType: row.rel_type,
               relProps: row.rel_properties,
-              sourceId: outgoing ? row.fromId : row.id,
+              sourceId: source,
             });
           }
         }
@@ -1570,11 +1613,16 @@ export class LadybugGraphStore implements GraphStore {
     // Fetch misses per type with typed columns (separate queries to avoid
     // UNION ALL column count mismatch between different typed tables)
     for (const [type, typeIds] of byType) {
-      const idList = typeIds.map((i) => `'${esc(i)}'`).join(', ');
-      const rows = await this.query(
-        `MATCH (n:${type as NodeType}) WHERE n.id IN [${idList}] RETURN ${typedReturnClause(type as NodeType)}`,
-      );
-      allRows.push(...(rows as Record<string, unknown>[]));
+      for (let off = 0; off < typeIds.length; off += MAX_IDS_IN_QUERY) {
+        const idList = typeIds
+          .slice(off, off + MAX_IDS_IN_QUERY)
+          .map((i) => `'${esc(i)}'`)
+          .join(', ');
+        const rows = await this.query(
+          `MATCH (n:${type as NodeType}) WHERE n.id IN [${idList}] RETURN ${typedReturnClause(type as NodeType)}`,
+        );
+        for (const row of rows) allRows.push(row);
+      }
     }
 
     // Fallback for IDs with unknown type — UNION ALL returns id/type/name
@@ -1654,9 +1702,9 @@ export class LadybugGraphStore implements GraphStore {
         frontier,
         visitedNodes,
         'both',
-        this.maxVisNodes,
+        this.maxSearchNodes,
       );
-      if (visitedNodes.size >= this.maxVisNodes) break;
+      if (visitedNodes.size >= this.maxSearchNodes) break;
     }
 
     // Fetch full node details — routed by type instead of 7-way UNION ALL
@@ -1670,20 +1718,7 @@ export class LadybugGraphStore implements GraphStore {
       }),
     );
 
-    // Fetch edges between visited nodes
-    const idList = [...visitedNodes].map((id) => `'${esc(id)}'`).join(', ');
-    const relRows = await this.query(
-      `MATCH (a)-[r:RELATES]->(b) WHERE a.id IN [${idList}] AND b.id IN [${idList}] ` +
-        `RETURN a.id AS source, b.id AS target, r.type AS type, r.properties AS properties`,
-    );
-    const links: GraphLink[] = (relRows as Record<string, string>[]).map(
-      (r) => ({
-        source: r.source,
-        target: r.target,
-        label: r.type,
-        properties: parseProps(r.properties),
-      }),
-    );
+    const links = await this.linksAmong(visitedNodes);
 
     return { nodes, links };
   }
@@ -1701,7 +1736,7 @@ export class LadybugGraphStore implements GraphStore {
 
     // Seed: all nodes of this type (capped)
     const seedRows = await this.query(
-      `MATCH (n:${matchedType}) RETURN n.id AS id LIMIT ${this.maxVisNodes}`,
+      `MATCH (n:${matchedType}) RETURN n.id AS id LIMIT ${this.maxSearchNodes}`,
     );
     const seedIds = new Set(
       (seedRows as Record<string, string>[]).map((r) => r.id),
@@ -1716,9 +1751,9 @@ export class LadybugGraphStore implements GraphStore {
         frontier,
         visitedNodes,
         'both',
-        this.maxVisNodes,
+        this.maxSearchNodes,
       );
-      if (visitedNodes.size >= this.maxVisNodes) break;
+      if (visitedNodes.size >= this.maxSearchNodes) break;
     }
 
     // Fetch full node details — routed by type instead of 7-way UNION ALL
@@ -1732,19 +1767,7 @@ export class LadybugGraphStore implements GraphStore {
       }),
     );
 
-    const idList = [...visitedNodes].map((id) => `'${esc(id)}'`).join(', ');
-    const relRows = await this.query(
-      `MATCH (a)-[r:RELATES]->(b) WHERE a.id IN [${idList}] AND b.id IN [${idList}] ` +
-        `RETURN a.id AS source, b.id AS target, r.type AS type, r.properties AS properties`,
-    );
-    const links: GraphLink[] = (relRows as Record<string, string>[]).map(
-      (r) => ({
-        source: r.source,
-        target: r.target,
-        label: r.type,
-        properties: parseProps(r.properties),
-      }),
-    );
+    const links = await this.linksAmong(visitedNodes);
 
     return { nodes, links };
   }
@@ -2221,9 +2244,9 @@ export class LadybugGraphStore implements GraphStore {
           for (
             let offset = 0;
             offset < bucket.length;
-            offset += FLUSH_CHUNK_SIZE
+            offset += REL_FLUSH_CHUNK_SIZE
           ) {
-            const chunk = bucket.slice(offset, offset + FLUSH_CHUNK_SIZE);
+            const chunk = bucket.slice(offset, offset + REL_FLUSH_CHUNK_SIZE);
             const csv = generateRelCSV(chunk);
             const csvPath = this.tmpCsvPath(`rels_${key}`);
             await this.engine.fsWrite(csvPath, CSV_ENCODER.encode(csv));
@@ -2431,6 +2454,7 @@ export class LadybugGraphStore implements GraphStore {
           (r) => exportedNodeIds.has(r.from) && exportedNodeIds.has(r.to),
         )
       : (relRows as Record<string, string>[]);
+    for (const r of filteredRels) r.id ||= defaultRelId(r.from, r.type, r.to);
 
     if (filteredRels.length > 0) {
       const data = await rowsToParquet(filteredRels, [
@@ -2540,6 +2564,62 @@ export class LadybugGraphStore implements GraphStore {
       () => undefined,
     );
     return p;
+  }
+
+  /** COPY one relationship chunk into its FROM→TO subtable. A COPY is all or
+   *  nothing, so a chunk that fails is retried in FLUSH_CHUNK_SIZE pieces, and
+   *  only a piece that still fails falls back to row-by-row inserts. One bad
+   *  row therefore never costs more than it did with small chunks. */
+  private async copyRelChunk(
+    key: string,
+    chunk: ImportBatchRequest['relationships'],
+    flushGeneration: number,
+  ): Promise<void> {
+    try {
+      await this.copyCsvChunk(
+        `RELATES_${key}`,
+        `rels_${key}`,
+        generateRelCSV(chunk),
+        flushGeneration,
+      );
+      return;
+    } catch (err) {
+      // A clearGraph abort must propagate, not fall back to inserts (they'd
+      // write stale rows into the recreated schema).
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      if (chunk.length > FLUSH_CHUNK_SIZE) {
+        for (let i = 0; i < chunk.length; i += FLUSH_CHUNK_SIZE) {
+          await this.copyRelChunk(
+            key,
+            chunk.slice(i, i + FLUSH_CHUNK_SIZE),
+            flushGeneration,
+          );
+        }
+        return;
+      }
+      console.warn(
+        `[LadybugStore] COPY RELATES_${key} failed, inserting ${chunk.length} rows individually:`,
+        err,
+      );
+    }
+    const [srcType, tgtType] = key.split('_');
+    for (const rel of chunk) {
+      const props = JSON.stringify(rel.properties ?? {});
+      try {
+        await this.exec(
+          `MATCH (a:${srcType} {id: '${esc(rel.source_id)}'}), (b:${tgtType} {id: '${esc(rel.target_id)}'}) ` +
+            `CREATE (a)-[:RELATES {id: '${esc(rel.id)}', type: '${esc(rel.type)}', properties: '${esc(props)}'}]->(b)`,
+        );
+      } catch (insertErr) {
+        if (
+          insertErr instanceof DOMException &&
+          insertErr.name === 'AbortError'
+        ) {
+          throw insertErr;
+        }
+        console.warn(`[LadybugStore] INSERT rel failed: ${rel.id}`, insertErr);
+      }
+    }
   }
 
   /** Write one CSV chunk into the engine FS and COPY it into `table`.
@@ -2848,53 +2928,13 @@ export class LadybugGraphStore implements GraphStore {
         for (
           let offset = 0;
           offset < bucket.length;
-          offset += FLUSH_CHUNK_SIZE
+          offset += REL_FLUSH_CHUNK_SIZE
         ) {
-          if (this.generation !== flushGeneration) {
-            throw abortError('Flush aborted: store was cleared');
-          }
-          const chunk = bucket.slice(offset, offset + FLUSH_CHUNK_SIZE);
-          const csv = generateRelCSV(chunk);
-          const path = this.tmpCsvPath(`rels_${key}`);
-          await this.engine.fsWrite(path, CSV_ENCODER.encode(csv));
-          try {
-            // Re-check after the fsWrite await (see copyCsvChunk).
-            if (this.generation !== flushGeneration) {
-              throw abortError('Flush aborted: store was cleared');
-            }
-            await this.exec(`COPY RELATES_${key} FROM '${path}' ${COPY_OPTS}`);
-          } catch (err) {
-            // A clearGraph abort must propagate, not fall back to inserts
-            // (they'd COPY stale rows into the recreated schema).
-            if (err instanceof DOMException && err.name === 'AbortError') {
-              throw err;
-            }
-            console.warn(
-              `[LadybugStore] COPY RELATES_${key} failed (chunk at ${offset}), inserting rows individually:`,
-              err,
-            );
-            const [srcType, tgtType] = key.split('_');
-            for (const rel of chunk) {
-              const props = JSON.stringify(rel.properties ?? {});
-              try {
-                await this.exec(
-                  `MATCH (a:${srcType} {id: '${esc(rel.source_id)}'}), (b:${tgtType} {id: '${esc(rel.target_id)}'}) ` +
-                    `CREATE (a)-[:RELATES {id: '${esc(rel.id)}', type: '${esc(rel.type)}', properties: '${esc(props)}'}]->(b)`,
-                );
-              } catch (insertErr) {
-                console.warn(
-                  `[LadybugStore] INSERT rel failed: ${rel.id}`,
-                  insertErr,
-                );
-              }
-            }
-          } finally {
-            try {
-              await this.engine.fsUnlink(path);
-            } catch {
-              // best-effort cleanup
-            }
-          }
+          await this.copyRelChunk(
+            key,
+            bucket.slice(offset, offset + REL_FLUSH_CHUNK_SIZE),
+            flushGeneration,
+          );
         }
       }
     }

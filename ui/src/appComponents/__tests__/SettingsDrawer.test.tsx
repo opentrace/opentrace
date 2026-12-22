@@ -38,6 +38,7 @@ vi.mock('../../config/summarization', () => ({
 }));
 
 import SettingsDrawer from '../SettingsDrawer';
+import { NO_GRAPH_LIMIT, loadGraphLimit } from '../../config/graphLimits';
 import { saveSummarizerStrategy } from '../../config/summarization';
 
 beforeEach(() => {
@@ -100,5 +101,32 @@ describe('SettingsDrawer', () => {
       expect(mockStore.clearGraph).toHaveBeenCalled();
       expect(onGraphCleared).toHaveBeenCalled();
     });
+  });
+
+  it('has no graph limit until one is set, and clearing it removes it again', async () => {
+    localStorage.clear();
+    const { getByLabelText, getByText } = renderDrawer();
+    const nodes = getByLabelText('Max nodes') as HTMLInputElement;
+    expect(nodes.value).toBe('');
+
+    fireEvent.change(nodes, { target: { value: '2000' } });
+    fireEvent.click(getByText('Update'));
+    await waitFor(() =>
+      expect(mockStore.setLimits).toHaveBeenLastCalledWith(
+        2000,
+        NO_GRAPH_LIMIT,
+      ),
+    );
+    expect(loadGraphLimit('nodes')).toBe(2000);
+
+    fireEvent.change(nodes, { target: { value: '' } });
+    fireEvent.click(getByText('Update'));
+    await waitFor(() =>
+      expect(mockStore.setLimits).toHaveBeenLastCalledWith(
+        NO_GRAPH_LIMIT,
+        NO_GRAPH_LIMIT,
+      ),
+    );
+    expect(loadGraphLimit('nodes')).toBe(NO_GRAPH_LIMIT);
   });
 });
