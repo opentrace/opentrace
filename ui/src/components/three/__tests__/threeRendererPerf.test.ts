@@ -892,6 +892,28 @@ describe('post-build settle interpolation', () => {
     expect(r.glideStart).toBe(0);
   });
 
+  it('keeps appended nodes unseen until the layout has placed them', async () => {
+    const r = makeRenderer();
+    r.hasUserMovedCamera = true;
+    await setData(r, [node('a')], []);
+    r.beginLiveGrow();
+    r.appendLiveData(
+      [node('a'), node('b')],
+      [link('a', 'b')],
+      new Map([['b', { x: 7, y: 7 }]]), // placeholder, not a real position
+      new Map(),
+      new Map([['b', 5]]),
+      new Map(),
+    );
+    r.updateLiveGrow(performance.now() + 60_000);
+    expect(r.sizeArray[1]).toBe(0);
+
+    r.updatePositionsFromBuffer(new Float64Array([0, 0, 0, 0, 0, 90]));
+    r.updateLiveGrow(performance.now() + 60_000);
+    expect(r.sizeArray[1]).toBeCloseTo(5, 5);
+    expect(r.posArray[5]).toBeCloseTo(90, 3);
+  });
+
   it('tells the caller when the last node has grown in, once', async () => {
     const r = makeRenderer();
     r.hasUserMovedCamera = true;

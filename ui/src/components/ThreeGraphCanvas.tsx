@@ -261,6 +261,7 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       positions,
       nodeSizes,
       simRunning,
+      settleCount,
       reheat,
       reseed,
       setNebula,
@@ -293,7 +294,7 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
     useEffect(() => {
       rendererRef.current?.setLayoutSettled(!simRunning);
       onOptimizeStatus?.(simRunning ? { phase: 'fa2' } : { phase: 'done' });
-    }, [simRunning, onOptimizeStatus]);
+    }, [simRunning, settleCount, onOptimizeStatus]);
 
     // ── Initialize renderer ─────────────────────────────────────────────
     useEffect(() => {
@@ -336,13 +337,12 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       } else {
         if (didLiveGrowRef.current) {
           didLiveGrowRef.current = false;
-          // Lay the finished graph out from scratch, exactly as its preset chip
-          // does. Growing batch by batch leaves clumps and bare patches that
-          // more settling never evens out. `hold` hides the collapsed start, so
-          // nodes glide from where they grew to their final places.
+          // Planet grows in its final shape and stays as it is. The other
+          // views depend on the complete graph, so lay those out from scratch,
+          // exactly as their preset chip does; nodes glide to their places.
           r.endLiveGrow(() => {
             r.beginLayoutReflow(true);
-            reseed({ hold: true });
+            reseed({ afterBuild: true });
             r.scheduleAutoFit(800);
           });
         } else {
@@ -409,7 +409,10 @@ const ThreeGraphCanvasInner = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       // every subsequent change appends the delta in place — no geometry rebuild,
       // so the build stays continuous + high-FPS. Pass the FULL graph; the
       // renderer diffs against what it holds (also catching late-arriving edges).
-      if (liveGrow && allPrevPresent) {
+      // The last batch comes in the same update that ends the build, and must be
+      // appended too: a rebuild would drop the nodes' depth.
+      const growing = liveGrow || rendererRef.current.isLiveGrowing();
+      if (growing && allPrevPresent) {
         // appendLiveData dedups internally (edgeTable); record the keys here
         // too so the sent-set stays in sync for any later non-live update.
         takeUnsentRenderLinks(

@@ -418,6 +418,8 @@ const GROW_BORN = -1e12;
 /** Spread a batch's node births over this window (ms) so they ripple in
  *  gradually instead of popping in lockstep. */
 const GROW_STAGGER_MS = 850;
+/** Longest the end of a build waits for the layout to place the last nodes. */
+const GROW_PLACE_TIMEOUT_MS = 5000;
 /** Overshoot for the live grow-in. Much softer than the burst's BUILD_BACK_C1
  *  (2.2): during live build the layout target is still MOVING, so a strong
  *  overshoot on top of a moving target reads as a jumpy bounce. A near-zero
@@ -652,6 +654,9 @@ export class ThreeRenderer {
   /** Set by endLiveGrow(): wall-clock at which the last grow-in completes. */
   private liveGrowFinishAt: number | null = null;
   private liveGrowDone: (() => void) | null = null;
+  /** How many nodes the layout has placed. Nodes appended since then wait,
+   *  unseen, rather than fly to a placeholder spot and then to the real one. */
+  private growPlaced = 0;
   /** Frame counter for throttling per-frame edge/camera work during the build. */
   private liveGrowFrame = 0;
   /** Monotonic, low-pass-smoothed framing radius the live camera eases toward.
@@ -3568,9 +3573,29 @@ export class ThreeRenderer {
       pos[o + 2] = z;
     }
     if (toTargets) {
+      if (this.liveGrowActive && len > this.growPlaced) this.bringInPlaced(len);
       this.maybeStartGlide();
       this.requestRender();
     } else this.markPositionsDirty();
+  }
+
+  /** The layout has placed nodes up to `placed`: let the waiting ones grow in,
+   *  staggered as if they had been appended just now. */
+  private bringInPlaced(placed: number): void {
+    const now = performance.now();
+    for (let i = this.growPlaced; i < placed; i++) {
+      const h = ((i * 2654435761) >>> 0) / 4294967295;
+      const birth = Math.max(this.growBirth[i], now + h * GROW_STAGGER_MS);
+      this.growBirth[i] = birth;
+      if (birth > this.liveGrowLastBirth) this.liveGrowLastBirth = birth;
+    }
+    this.growPlaced = placed;
+    if (this.liveGrowFinishAt !== null) {
+      this.liveGrowFinishAt = Math.max(
+        this.liveGrowFinishAt,
+        this.liveGrowLastBirth + GROW_REVEAL_MS,
+      );
+    }
   }
 
   /** Start the armed glide once a post has moved the targets far from where the
@@ -6063,6 +6088,7 @@ export class ThreeRenderer {
     this.layoutInterpActive = false;
     this.postBuildSettle = false; // a fresh build supersedes any prior settle
     const n = this.nodeArray.length;
+    this.growPlaced = n;
     this.growBirth = new Float32Array(n).fill(GROW_BORN);
     this.growParent = new Int32Array(n).fill(-1);
     this.growTargetSize = this.sizeArray.slice();
@@ -6080,6 +6106,11 @@ export class ThreeRenderer {
       this.liveGrowLastBirth + GROW_REVEAL_MS,
     );
     this.requestRender();
+  }
+
+  /** True from beginLiveGrow until the last node has grown in. */
+  isLiveGrowing(): boolean {
+    return this.liveGrowActive;
   }
 
   private finalizeLiveGrow(): void {
@@ -6140,6 +6171,7 @@ export class ThreeRenderer {
    *  existing neighbour and are scheduled to grow in. */
   private applyLiveGrowAfterRebuild(): void {
     const n = this.nodeArray.length;
+    this.growPlaced = n;
     if (n === 0 || !this.nodeGeometry) {
       this.liveGrowPrevPos = null;
       return;
@@ -6273,9 +6305,10 @@ export class ThreeRenderer {
             (this.layoutInterpDur * LIVE_INTERP_SLACK),
         )
       : 0;
+    const placed = this.growPlaced;
     for (let i = 0; i < n; i++) {
       const o = i * 3;
-      const p = (now - birth[i]) / GROW_REVEAL_MS;
+      const p = i < placed ? (now - birth[i]) / GROW_REVEAL_MS : 0;
       if (p >= 1) {
         sz[i] = tgt[i];
         if (useInterp) {
@@ -6325,9 +6358,11 @@ export class ThreeRenderer {
       if (this.mode3d) this.liveCameraFollow();
       else this.scheduleAutoFit();
     }
-    if (this.liveGrowFinishAt !== null && now >= this.liveGrowFinishAt)
+    // Wait for the last nodes to be placed, but not forever.
+    const wait = placed < n ? GROW_PLACE_TIMEOUT_MS : 0;
+    if (this.liveGrowFinishAt !== null && now >= this.liveGrowFinishAt + wait) {
       this.finalizeLiveGrow();
-    else this.requestRender();
+    } else this.requestRender();
   }
 
   /** Per-frame tick for the post-build settle: snapshot-interpolate every node

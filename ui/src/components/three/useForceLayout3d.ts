@@ -248,8 +248,11 @@ export interface UseForceLayout3dResult {
   positions: Map<string, { x: number; y: number }>;
   nodeSizes: Map<string, number>;
   simRunning: boolean;
+  /** Goes up each time the layout settles. A layout that settles at once never
+   *  shows as `simRunning` going true and back. */
+  settleCount: number;
   reheat: () => void;
-  reseed: (options?: { hold?: boolean }) => void;
+  reseed: (options?: { afterBuild?: boolean }) => void;
   setNebula: (enabled: boolean, baseMode: LayoutMode) => void;
   restart: () => void;
   toggleSim: () => void;
@@ -300,6 +303,7 @@ export function useForceLayout3d(
   // rebuild (fresh graph).
   const liveBuiltRef = useRef(false);
   const [simRunning, setSimRunning] = useState(true);
+  const [settleCount, setSettleCount] = useState(0);
   const simRunningRef = useRef(true);
   const workerRef = useRef<Worker | null>(null);
   const unmountedRef = useRef(false);
@@ -756,6 +760,7 @@ export function useForceLayout3d(
         case 'settled':
           simRunningRef.current = false;
           setSimRunning(false);
+          setSettleCount((c) => c + 1);
           break;
       }
     };
@@ -768,6 +773,7 @@ export function useForceLayout3d(
       communities: communityData.assignments,
       nodeTypes: typeById,
       dimensions: dimensionsRef.current,
+      growing: growBuildRef.current,
       config: {
         chargeStrength: layoutConfig.chargeStrength,
         linkDistance: layoutConfig.linkDistance,
@@ -820,11 +826,11 @@ export function useForceLayout3d(
 
   /** Re-lay-out the graph from scratch (fresh seed) — used on preset switches
    *  and at the end of a live build, so the result is independent of the layout
-   *  currently on screen. `hold` keeps that layout visible until the new one has
-   *  opened up. */
+   *  currently on screen. With `afterBuild`, a graph that already grew in its
+   *  final shape is left as it is. */
   const reseed = useCallback(
-    (options?: { hold?: boolean }) => {
-      postToWorker({ type: 'reseed', hold: options?.hold });
+    (options?: { afterBuild?: boolean }) => {
+      postToWorker({ type: 'reseed', afterBuild: options?.afterBuild });
       simRunningRef.current = true;
       setSimRunning(true);
     },
@@ -967,6 +973,7 @@ export function useForceLayout3d(
     positions: positionsRef.current,
     nodeSizes,
     simRunning,
+    settleCount,
     reheat,
     reseed,
     setNebula,
