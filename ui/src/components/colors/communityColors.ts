@@ -191,7 +191,7 @@ function findHubNode(members: NameableNode[]): string | null {
   // Score names by how many other members' names contain them. Comparing every
   // name with every other is quadratic, and froze the page for a minute on a
   // 30k-member community. The winner is a name found inside many others, so it
-  // is a short one: only the shortest few compete.
+  // is a short one: only the MAX_HUB_CANDIDATES shortest compete.
   const lowerNames = members.map((n) => (n.name ?? '').toLowerCase());
   const candidates = new Map<string, string>();
   members.forEach((node, i) => {

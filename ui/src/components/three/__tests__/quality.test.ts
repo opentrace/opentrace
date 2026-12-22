@@ -53,7 +53,7 @@ describe('QualityGovernor', () => {
     expect(g.level).toBe(QUALITY_LEVELS.length - 1);
   });
 
-  it('gives detail back when the frame rate is capped, not the GPU slow', () => {
+  it('gives detail back when the frame rate is capped, not when the GPU is slow', () => {
     const g = new QualityGovernor(0);
     run(g, 200, 33.3); // iOS low-power mode
     expect(g.level).toBe(0);

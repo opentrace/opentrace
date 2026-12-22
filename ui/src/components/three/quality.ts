@@ -123,6 +123,8 @@ export class QualityGovernor {
   /** Consecutive steps down that made no difference. */
   private futileSteps = 0;
   private blockedUntil = 0;
+  /** No stepping up again before this time. */
+  private retryUpAt = 0;
 
   constructor(level = 0) {
     this.level = level;
@@ -197,5 +199,4 @@ export class QualityGovernor {
     }
     return false;
   }
-  private retryUpAt = 0;
 }

@@ -1186,10 +1186,9 @@ export class LadybugGraphStore implements GraphStore {
     // Over the edge limit: keep an even sample, not just the first type pairs.
     if (links.length > this.maxVisEdges) {
       const step = links.length / this.maxVisEdges;
-      const all = links;
       links = Array.from(
         { length: this.maxVisEdges },
-        (_, i) => all[Math.floor(i * step)],
+        (_, i) => links[Math.floor(i * step)],
       );
     }
     return { nodes, links };

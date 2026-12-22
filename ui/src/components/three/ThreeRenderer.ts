@@ -470,7 +470,8 @@ const TRAVERSAL_BIG_BUDGET_MS = 2800;
 const TRAVERSAL_BIG_MIN_EDGE_MS = 0.6;
 /** Travelling-pulse glow color (the "agent" walking the graph). */
 const TRAVERSAL_PULSE_COLOR = '#fed7aa';
-/** Lit-trail edge color — a vivid cyan so the walked path pops on big graphs. */
+/** Lit-trail edge color — the vivid orange used for selection, so the walked
+ *  path pops on big graphs. */
 const TRAVERSAL_TRAIL_COLOR = '#f97316';
 /** Floor on the pulse's on-screen radius (px) so it stays visible when the
  *  graph is zoomed way out and individual nodes are sub-pixel. */

@@ -65,7 +65,7 @@ export interface PixiScaleBreakpoint {
 //
 //   Tier 0:     ≤1,000 nodes  — full fidelity (curves, labels, no culling)
 //   Tier 1:  1,001–5,000      — curves still fine, start alpha-gating edges
-//   Tier 2:  5,001–15,000     — switch to straight lines, hide edges on zoom
+//   Tier 2:  5,001–15,000     — switch to straight lines
 //   Tier 3: 15,001+           — all optimizations on, aggressive throttle
 
 export const DEFAULT_BREAKPOINTS: PixiScaleBreakpoint[] = [

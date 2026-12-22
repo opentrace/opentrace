@@ -781,9 +781,8 @@ const GraphViewer = memo(
         if (!jobActive) setLiveMinimized(false);
       }, [jobActive]);
 
-      // The canvas is ALWAYS full-width now: the chat / help panels float over it
-      // as translucent overlays (like the left side panel) so the graph shines
-      // through them. `rightPanelInset` shifts the bottom-right graph controls
+      // The canvas is ALWAYS full-width: the chat / help panels are solid cards
+      // floating over it (like the left side panel). `rightPanelInset` shifts the bottom-right graph controls
       // clear of whichever right panel is open so they stay reachable.
       const graphWidth = width;
       // +16: the card's own margin from the window edge.

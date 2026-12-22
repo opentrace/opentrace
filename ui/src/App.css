@@ -29,7 +29,6 @@
 }
 
 .graph-viewport {
-  --graph-top: calc(56px + env(safe-area-inset-top, 0px));
   flex: 1;
   position: relative;
   min-width: 0;
@@ -458,9 +457,8 @@
 
 /* Inline variant for the main viewport: sits over the empty graph canvas
    without covering the toolbar / side panel / chat / vault buttons.
-   The SidePanel is position:absolute over the .graph-viewport at the left
-   (width matches the --side-panel-width var below, kept in sync with
-   SidePanel.css). The chat panel is a flex sibling so right:0 already
+   The SidePanel is position:absolute over the .graph-viewport at the left;
+   the 332px offset is that card's width plus its margins (SidePanel.css). The chat panel is a flex sibling so right:0 already
    clears it. */
 .empty-state-overlay--inline {
   position: absolute;

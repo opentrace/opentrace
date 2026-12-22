@@ -30,17 +30,17 @@ import type { GraphLink } from '../graph/types';
 import type { AppendTracker } from './appendPrefix';
 
 /** Return the links whose key is not yet in `sent`, recording them as sent.
- *  A plain set (not a multiset) suffices here because the renderer dedups
- *  multi-edges by this same key anyway.
+ *  `sent` counts every copy of a link, but only the first copy is returned: the
+ *  renderer keeps one edge per key anyway.
  *
  *  `tracker` (optional) enables the append fast path: when `links` provably
  *  extends the array processed by the previous call, the prefix is skipped —
  *  every call scans its whole region into `sent`, so all prefix keys are
  *  already there and re-scanning them can only produce skips. The per-link
- *  `sent.has` check is kept on the suffix, so even a key that re-appears is
+ *  `sent.add` check is kept on the suffix, so even a key that re-appears is
  *  still deduped — the fast path only skips work, never changes the output.
  *  Callers must reset the tracker whenever `sent` is replaced/cleared, and
- *  must not share one tracker across different `sent` sets. */
+ *  must not share one tracker across different `sent` counters. */
 export function takeUnsentRenderLinks(
   links: GraphLink[],
   sent: LinkCounter,

@@ -204,6 +204,15 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
 
   /** Main-thread time the last flush took, ms. */
   const liveFlushCost = useRef(0);
+  /** When the flush now being rendered started; 0 when none is. */
+  const liveFlushStart = useRef(0);
+  // Runs after the effects of every component below, the canvas included, so
+  // the cost covers handing the batch to the renderer and not just React.
+  useEffect(() => {
+    if (liveFlushStart.current === 0) return;
+    liveFlushCost.current = performance.now() - liveFlushStart.current;
+    liveFlushStart.current = 0;
+  }, [graphData]);
 
   const flushLive = useCallback(() => {
     const pn = livePendNodes.current;
@@ -236,20 +245,16 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
       else stillWaiting.push(l);
     }
     livePendLinks.current = stillWaiting;
+    liveFlushStart.current = performance.now();
     setGraphData((prev) => ({
       nodes: ns.length ? prev.nodes.concat(ns) : prev.nodes,
       links: ls.length ? prev.links.concat(ls) : prev.links,
     }));
     // Showing a batch costs O(total nodes) on the main thread (React derived
     // state + the canvas's diff), the same thread that feeds the parse workers.
-    // Measure it: this timer can't fire until React has finished with the
-    // update above. Then wait several times as long before the next one, so
+    // Measure it (see the effect on graphData above). Then wait several times as long before the next one, so
     // drawing the build never takes more than a small share of the thread
     // however large the graph or slow the device.
-    const started = performance.now();
-    setTimeout(() => {
-      liveFlushCost.current = performance.now() - started;
-    }, 0);
     if (
       (pn.length || livePendLinks.current.length) &&
       !liveFlushTimer.current
@@ -272,6 +277,7 @@ export function useGraphData(onGraphLoaded?: () => void): GraphDataState {
     liveDeferredLinks.current = [];
     liveRevealedNodes.current = new Set();
     liveFlushCost.current = 0;
+    liveFlushStart.current = 0;
     setError(null);
     setRefreshError(null);
     setGraphData({ nodes: [], links: [] });

@@ -51,8 +51,20 @@ describe('EdgeTable', () => {
     expect(wrong).toBe(0);
   });
 
-  it('refuses indices it cannot represent instead of mixing edges up', () => {
-    expect(() => new EdgeTable().add(2 ** 22, 0)).toThrow(RangeError);
+  it('keeps counting edges whose indices are too big to pack', () => {
+    const t = new EdgeTable();
+    // Row offsets can pass the node count, and a graph can have many labels.
+    const big: [number, number, number][] = [
+      [2 ** 22, 0, 0],
+      [0, 2 ** 22, 0],
+      [0, 0, 256],
+      [0, 1, 0], // what [0, 0, 256] would pack to
+    ];
+    for (const [s, d, l] of big) expect(t.count(s, d, l)).toBe(0);
+    for (const [s, d, l] of big) expect(t.add(s, d, l)).toBe(1);
+    for (const [s, d, l] of big) expect(t.add(s, d, l)).toBe(2);
+    for (const [s, d, l] of big) expect(t.count(s, d, l)).toBe(2);
+    expect(t.size).toBe(4);
   });
 });
 

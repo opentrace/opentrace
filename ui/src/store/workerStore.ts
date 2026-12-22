@@ -139,11 +139,12 @@ export class WorkerGraphStore implements GraphStore {
     );
   }
 
-  fetchGraphSkeleton(types: string[]): Promise<GraphData> {
+  async fetchGraphSkeleton(types: string[]): Promise<GraphData> {
+    await this.discarding;
     return this.call<GraphData>('fetchGraphSkeleton', [types]);
   }
 
-  fetchGraphPage(opts: {
+  async fetchGraphPage(opts: {
     type: string;
     offset: number;
     limit: number;
@@ -152,14 +153,17 @@ export class WorkerGraphStore implements GraphStore {
     links: GraphData['links'];
     exhausted: boolean;
   }> {
+    await this.discarding;
     return this.call('fetchGraphPage', [opts]);
   }
 
-  fetchStats(): Promise<GraphStats> {
+  async fetchStats(): Promise<GraphStats> {
+    await this.discarding;
     return this.call<GraphStats>('fetchStats', []);
   }
 
-  fetchMetadata(): Promise<IndexMetadata[]> {
+  async fetchMetadata(): Promise<IndexMetadata[]> {
+    await this.discarding;
     return this.call<IndexMetadata[]>('fetchMetadata', []);
   }
 
@@ -172,14 +176,22 @@ export class WorkerGraphStore implements GraphStore {
   discardRepo(repoId: string, stopped: Promise<number>): void {
     this.discarding = stopped
       .then(async (nodesWritten) => {
-        await this.deleteRepo(repoId);
+        // Leftovers would show up in the graph, so one failure gets a retry.
+        await this.deleteRepo(repoId).catch((err) => {
+          console.warn(
+            `[WorkerGraphStore] discarding ${repoId} failed, retrying:`,
+            err,
+          );
+          return this.deleteRepo(repoId);
+        });
         this.nodesImportedSinceClear = Math.max(
           0,
           this.nodesImportedSinceClear - nodesWritten,
         );
       })
       .catch((err) => {
-        console.warn(`[WorkerGraphStore] discarding ${repoId} failed:`, err);
+        // Stay usable: a rejection here would fail every later load and job.
+        console.error(`[WorkerGraphStore] discarding ${repoId} failed:`, err);
       });
   }
 

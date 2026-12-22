@@ -77,28 +77,59 @@ describe('WorkerGraphStore discardRepo', () => {
     let stop!: (nodesWritten: number) => void;
     store.discardRepo('a/b', new Promise((r) => (stop = r)));
 
-    const load = store.fetchGraph();
-    const nextJob = store.ensureReady();
+    const waiting = [
+      store.fetchGraph(),
+      store.fetchGraphSkeleton(['File']),
+      store.fetchGraphPage({ type: 'File', offset: 0, limit: 1 }),
+      store.fetchStats(),
+      store.fetchMetadata(),
+      store.ensureReady(),
+    ];
     await flushMicrotasks();
     expect(calls).toEqual(['importBatch']);
 
     stop(5);
-    await Promise.all([load, nextJob]);
+    await Promise.all(waiting);
     expect(calls[1]).toBe('deleteRepo');
-    expect(calls.slice(2).sort()).toEqual(['ensureReady', 'fetchGraph']);
+    expect(calls.slice(2).sort()).toEqual([
+      'ensureReady',
+      'fetchGraph',
+      'fetchGraphPage',
+      'fetchGraphSkeleton',
+      'fetchMetadata',
+      'fetchStats',
+    ]);
     expect(store.hasData()).toBe(false);
   });
 
-  it('keeps the store usable when the removal fails', async () => {
+  it('tries the removal again when it fails once', async () => {
     const { store, s } = await makeStore();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let attempts = 0;
+    s.call = vi.fn(async (method: string) => {
+      if (method === 'deleteRepo' && ++attempts === 1) throw new Error('busy');
+    });
+    store.discardRepo('a/b', Promise.resolve(0));
+    await store.ensureReady();
+    expect(attempts).toBe(2);
+    expect(error).not.toHaveBeenCalled();
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it('keeps the store usable when the removal keeps failing', async () => {
+    const { store, s } = await makeStore();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     s.call = vi.fn(async (method: string) => {
       if (method === 'deleteRepo') throw new Error('engine gone');
     });
     store.discardRepo('a/b', Promise.resolve(0));
     await expect(store.ensureReady()).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
     warn.mockRestore();
+    error.mockRestore();
   });
 });
 

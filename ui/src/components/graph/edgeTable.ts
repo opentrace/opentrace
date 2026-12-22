@@ -24,9 +24,10 @@
  * don't have. Here each edge is three small integers packed into one double.
  */
 
-/** Bits for the target index and for the label index. With 22 bits for the
- *  source too, a key is 52 bits, so it is exact in a double. */
-const TARGET_RANGE = 2 ** 22;
+/** How many distinct node indices (source and target alike) and label indices
+ *  fit in a packed key. That is 22 + 22 + 8 = 52 bits, so a key is exact in a
+ *  double. Edges outside these ranges still count, just less compactly. */
+const NODE_RANGE = 2 ** 22;
 const LABEL_RANGE = 2 ** 8;
 const MIN_SLOTS = 1024;
 
@@ -37,19 +38,30 @@ export class EdgeTable {
   private keys = new Float64Array(MIN_SLOTS);
   private counts = new Uint32Array(MIN_SLOTS);
   private used = 0;
+  /** Edges whose indices don't fit in a packed key. Normally never created. */
+  private oversized: Map<string, number> | null = null;
 
   /** Number of distinct edges. */
   get size(): number {
-    return this.used;
+    return this.used + (this.oversized?.size ?? 0);
   }
 
   /** How many times this edge was added. */
   count(source: number, target: number, label = 0): number {
+    if (!fits(source, target, label)) {
+      return this.oversized?.get(`${source},${target},${label}`) ?? 0;
+    }
     return this.counts[this.slotOf(pack(source, target, label))];
   }
 
   /** Add an edge once more; returns how many times it has now been added. */
   add(source: number, target: number, label = 0): number {
+    if (!fits(source, target, label)) {
+      const name = `${source},${target},${label}`;
+      const n = (this.oversized?.get(name) ?? 0) + 1;
+      (this.oversized ??= new Map()).set(name, n);
+      return n;
+    }
     const key = pack(source, target, label);
     let slot = this.slotOf(key);
     if (this.keys[slot] === 0) {
@@ -89,15 +101,12 @@ export class EdgeTable {
   }
 }
 
+function fits(source: number, target: number, label: number): boolean {
+  return source < NODE_RANGE && target < NODE_RANGE && label < LABEL_RANGE;
+}
+
 function pack(source: number, target: number, label: number): number {
-  if (
-    source >= TARGET_RANGE ||
-    target >= TARGET_RANGE ||
-    label >= LABEL_RANGE
-  ) {
-    throw new RangeError('EdgeTable: too many nodes or edge types');
-  }
-  return (source * TARGET_RANGE + target) * LABEL_RANGE + label + 1;
+  return (source * NODE_RANGE + target) * LABEL_RANGE + label + 1;
 }
 
 /** Gives each distinct string a small index. The strings are shared with
