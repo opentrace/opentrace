@@ -30,27 +30,21 @@ import type { SummarizationStrategyType } from '@opentrace/components/pipeline';
 import { PanelResizeHandle } from '@opentrace/components';
 import { useStore } from '../store';
 import { useResizablePanel } from '../hooks/useResizablePanel';
+import {
+  NO_GRAPH_LIMIT,
+  loadGraphLimit,
+  saveGraphLimit,
+} from '../config/graphLimits';
 import './SettingsDrawer.css';
 
-// Visualization load caps. Kept well above typical indexed graph sizes so a
-// graph isn't silently truncated (which orphans the nodes whose edges get cut
-// and makes "indexed > shown"). The renderer is built for 100k+; users with
-// pathologically large graphs can lower these here.
-const DEFAULT_MAX_NODES = 50000;
-const DEFAULT_MAX_EDGES = 50000;
-const LS_KEY_NODES = 'ot:maxVisNodes';
-const LS_KEY_EDGES = 'ot:maxVisEdges';
-
-function loadLimit(key: string, fallback: number): number {
-  const v = localStorage.getItem(key);
-  if (v == null) return fallback;
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
+/** A limit as shown in its input: empty when there is none. */
+function limitText(limit: number): string {
+  return limit >= NO_GRAPH_LIMIT ? '' : String(limit);
 }
 
 /**
- * Parse a user-typed limit value, falling back to `fallback` for anything
- * unparseable or non-positive. Used by the limits inputs, which hold their
+ * Parse a user-typed limit value. Empty means no limit; anything unparseable
+ * or non-positive falls back to `fallback`. Used by the limits inputs, which hold their
  * value as a string so intermediate keystrokes ("4" before typing "000") are
  * not clamped against `min`. Parsing happens only when the user clicks
  * "Update".
@@ -59,6 +53,7 @@ function parseLimit(text: string, fallback: number): number {
   // Reject partial parses ("100abc" → 100) — require all-digits so a
   // malformed entry falls back instead of silently applying a bad limit.
   const trimmed = text.trim();
+  if (trimmed === '') return NO_GRAPH_LIMIT;
   if (!/^\d+$/.test(trimmed)) return fallback;
   const n = Number(trimmed);
   return Number.isFinite(n) && n > 0 ? n : fallback;
@@ -99,10 +94,10 @@ export default function SettingsDrawer({
   // not clamped to `min` while still in flight. Parsed/clamped only when
   // the user commits by clicking "Update".
   const [maxNodesText, setMaxNodesText] = useState(() =>
-    String(loadLimit(LS_KEY_NODES, DEFAULT_MAX_NODES)),
+    limitText(loadGraphLimit('nodes')),
   );
   const [maxEdgesText, setMaxEdgesText] = useState(() =>
-    String(loadLimit(LS_KEY_EDGES, DEFAULT_MAX_EDGES)),
+    limitText(loadGraphLimit('edges')),
   );
   const [animSettings, setAnimSettings] = useState(loadAnimationSettings);
 
@@ -160,8 +155,8 @@ export default function SettingsDrawer({
   // parsed values rather than raw text — so leading zeros or trailing
   // spaces don't register as dirty, and unparseable input (which would
   // fall back to the saved value on apply) doesn't either.
-  const savedNodes = loadLimit(LS_KEY_NODES, DEFAULT_MAX_NODES);
-  const savedEdges = loadLimit(LS_KEY_EDGES, DEFAULT_MAX_EDGES);
+  const savedNodes = loadGraphLimit('nodes');
+  const savedEdges = loadGraphLimit('edges');
   const parsedNodes = parseLimit(maxNodesText, savedNodes);
   const parsedEdges = parseLimit(maxEdgesText, savedEdges);
   const limitsChanged =
@@ -170,12 +165,12 @@ export default function SettingsDrawer({
   const applyLimits = async () => {
     const nextNodes = parsedNodes;
     const nextEdges = parsedEdges;
-    localStorage.setItem(LS_KEY_NODES, String(nextNodes));
-    localStorage.setItem(LS_KEY_EDGES, String(nextEdges));
+    saveGraphLimit('nodes', nextNodes);
+    saveGraphLimit('edges', nextEdges);
     // Normalize the text inputs so any unparseable input snaps back to
     // the accepted value and the dirty indicator clears.
-    setMaxNodesText(String(nextNodes));
-    setMaxEdgesText(String(nextEdges));
+    setMaxNodesText(limitText(nextNodes));
+    setMaxEdgesText(limitText(nextEdges));
     await store.setLimits?.(nextNodes, nextEdges);
     onLimitsChanged?.();
   };
@@ -337,9 +332,9 @@ export default function SettingsDrawer({
             <div className="setting-info">
               <strong>Visualization limits</strong>
               <p>
-                Maximum nodes and edges rendered in the graph view. Higher
-                values let you visualize larger graphs but may slow down the
-                force layout.
+                Maximum nodes and edges loaded into the graph view. Leave empty
+                to always show the whole graph; a limit shows a sample of a
+                larger one, which is lighter on slow devices.
               </p>
             </div>
             <div className="limit-row">
@@ -352,6 +347,7 @@ export default function SettingsDrawer({
                 inputMode="numeric"
                 pattern="[0-9]*"
                 className="limit-input"
+                placeholder="No limit"
                 value={maxNodesText}
                 onChange={(e) => setMaxNodesText(e.target.value)}
               />
@@ -366,6 +362,7 @@ export default function SettingsDrawer({
                 inputMode="numeric"
                 pattern="[0-9]*"
                 className="limit-input"
+                placeholder="No limit"
                 value={maxEdgesText}
                 onChange={(e) => setMaxEdgesText(e.target.value)}
               />
@@ -378,10 +375,6 @@ export default function SettingsDrawer({
             >
               Update
             </button>
-            <p className="setting-hint">
-              Defaults: {DEFAULT_MAX_NODES.toLocaleString()} nodes /{' '}
-              {DEFAULT_MAX_EDGES.toLocaleString()} edges.
-            </p>
           </div>
         </section>
 

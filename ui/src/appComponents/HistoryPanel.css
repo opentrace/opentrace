@@ -40,7 +40,7 @@
 .history-filter-input {
   width: 100%;
   background: color-mix(in oklch, var(--accent) 40%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 5px 28px 5px 10px;
   font-size: 0.78rem;
@@ -110,7 +110,7 @@
 .history-source-btn {
   flex: 1;
   background: none;
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 3px 0;
   font-size: 0.72rem;
@@ -193,9 +193,7 @@
 /* Source badge */
 .history-row-source {
   font-size: 0.6rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-weight: 500;
   padding: 1px 4px;
   border-radius: 3px;
   flex-shrink: 0;

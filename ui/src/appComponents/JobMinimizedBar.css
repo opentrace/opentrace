@@ -24,8 +24,7 @@
   min-width: 240px;
   border-radius: var(--radius);
   background: color-mix(in oklch, var(--card) 80%, transparent);
-  backdrop-filter: blur(12px);
-  border: 1px solid color-mix(in oklch, var(--border) 50%, transparent);
+  border: 1px solid var(--border);
   pointer-events: auto;
   font-size: 0.8rem;
   color: var(--muted-foreground);
@@ -52,7 +51,7 @@
   width: 14px;
   height: 14px;
   border: 2px solid color-mix(in oklch, var(--primary) 30%, transparent);
-  border-top-color: var(--primary);
+  border-top-color: var(--ring);
   border-radius: 50%;
   animation: job-bar-spin 0.8s linear infinite;
 }

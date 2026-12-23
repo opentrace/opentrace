@@ -17,18 +17,16 @@
 .live-indexing-panel {
   position: absolute;
   left: 16px;
-  /* Anchored ABOVE the bottom-left legend (.legend: bottom 20px, ~1 row tall)
-     so the panel never covers the node-type legend while indexing. */
-  bottom: 84px;
-  z-index: 150;
-  width: 268px;
+  /* Sits above the status line; the side panel shortens to make room. */
+  bottom: 60px;
+  z-index: 12;
+  width: 300px;
   max-width: calc(100vw - 32px);
-  padding: 12px 14px;
-  border-radius: var(--radius);
-  background: color-mix(in oklch, var(--card) 88%, transparent);
-  backdrop-filter: blur(14px);
-  border: 1px solid color-mix(in oklch, var(--border) 55%, transparent);
-  box-shadow: 0 8px 28px color-mix(in oklch, var(--background) 55%, transparent);
+  padding: 14px 16px;
+  border-radius: var(--radius-card, 1rem);
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xl);
   color: var(--foreground);
   font-size: 0.8rem;
   pointer-events: auto;
@@ -58,7 +56,7 @@
   width: 13px;
   height: 13px;
   border: 2px solid color-mix(in oklch, var(--primary) 30%, transparent);
-  border-top-color: var(--primary);
+  border-top-color: var(--ring);
   border-radius: 50%;
   animation: live-panel-spin 0.8s linear infinite;
 }
@@ -79,7 +77,7 @@
 
 .live-indexing-panel__title {
   flex: 1 1 auto;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -149,7 +147,7 @@
   flex: none;
   width: 12px;
   text-align: center;
-  color: var(--primary);
+  color: var(--ring);
   font-size: 0.7rem;
   line-height: 1;
 }
@@ -187,7 +185,7 @@
   display: block;
   height: 100%;
   border-radius: 2px;
-  background: var(--primary);
+  background: var(--ring);
   transition: width 0.3s ease;
 }
 
@@ -212,7 +210,7 @@
   gap: 7px;
   margin-top: 10px;
   padding-top: 9px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 45%, transparent);
+  border-top: 1px solid var(--border);
   color: var(--muted-foreground);
   font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
@@ -220,7 +218,7 @@
 
 .live-indexing-panel__stats strong {
   color: var(--foreground);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .live-indexing-panel__dot-sep {
@@ -232,16 +230,15 @@
   position: absolute;
   left: 16px;
   /* Sits on the same baseline the full panel is anchored to. */
-  bottom: 84px;
-  z-index: 150;
+  bottom: 60px;
+  z-index: 12;
   display: flex;
   align-items: stretch;
   max-width: calc(100vw - 32px);
-  border-radius: var(--radius);
-  background: color-mix(in oklch, var(--card) 88%, transparent);
-  backdrop-filter: blur(14px);
-  border: 1px solid color-mix(in oklch, var(--border) 55%, transparent);
-  box-shadow: 0 8px 28px color-mix(in oklch, var(--background) 55%, transparent);
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xl);
   color: var(--foreground);
   overflow: hidden;
   pointer-events: auto;
@@ -270,7 +267,7 @@
   width: 13px;
   height: 13px;
   border: 2px solid color-mix(in oklch, var(--primary) 30%, transparent);
-  border-top-color: var(--primary);
+  border-top-color: var(--ring);
   border-radius: 50%;
   animation: live-panel-spin 0.8s linear infinite;
 }
@@ -283,14 +280,14 @@
 
 .live-indexing-chip__count strong {
   color: var(--foreground);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .live-indexing-chip__cancel {
   flex: none;
   width: 28px;
   border: none;
-  border-left: 1px solid color-mix(in oklch, var(--border) 45%, transparent);
+  border-left: 1px solid var(--border);
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -318,7 +315,7 @@
   width: 38px;
   height: 38px;
   border: 3px solid color-mix(in oklch, var(--primary) 25%, transparent);
-  border-top-color: var(--primary);
+  border-top-color: var(--ring);
   border-radius: 50%;
   animation: live-panel-spin 0.85s linear infinite;
 }

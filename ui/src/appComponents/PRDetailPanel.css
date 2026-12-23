@@ -24,7 +24,7 @@
 
 .pr-detail-nav {
   padding: 12px 20px;
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-bottom: 1px solid var(--border);
 }
 
 .pr-back-btn {
@@ -48,7 +48,7 @@
 .pr-detail-title {
   margin: 0;
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
   line-height: 1.35;
 }
@@ -149,7 +149,7 @@
   margin-left: auto;
   background: transparent;
   color: var(--muted-foreground);
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  border: 1px solid var(--border);
   text-decoration: none;
 }
 
@@ -168,7 +168,7 @@
 .pr-action-cancel {
   background: transparent;
   color: var(--muted-foreground);
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  border: 1px solid var(--border);
 }
 
 .pr-action-cancel:hover {
@@ -199,7 +199,7 @@
   margin: 0 20px 16px;
   border-radius: var(--radius);
   background: color-mix(in oklch, var(--accent) 20%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 20%, transparent);
+  border: 1px solid var(--border);
 }
 
 .pr-review-progress-header {
@@ -207,7 +207,7 @@
   align-items: center;
   gap: 8px;
   font-size: 0.82rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
   margin-bottom: 8px;
 }
@@ -216,7 +216,7 @@
   width: 14px;
   height: 14px;
   border: 2px solid color-mix(in oklch, var(--primary) 25%, transparent);
-  border-top-color: var(--primary);
+  border-top-color: var(--ring);
   border-radius: 50%;
   animation: pr-spin 0.8s linear infinite;
 }
@@ -250,7 +250,7 @@
   width: 10px;
   height: 10px;
   border: 1.5px solid color-mix(in oklch, var(--primary) 25%, transparent);
-  border-top-color: var(--primary);
+  border-top-color: var(--ring);
   border-radius: 50%;
   animation: pr-spin 0.8s linear infinite;
   flex-shrink: 0;
@@ -277,19 +277,19 @@
 .pr-review-result {
   margin: 0 20px 16px;
   border-radius: var(--radius);
-  border: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border: 1px solid var(--border);
 }
 
 .pr-review-result-header {
   padding: 10px 14px;
   background: color-mix(in oklch, var(--accent) 30%, transparent);
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 15%, transparent);
+  border-bottom: 1px solid var(--border);
 }
 
 .pr-review-result-header h4 {
   margin: 0;
   font-size: 0.82rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
 }
 
@@ -302,7 +302,7 @@
 
 .pr-detail-body {
   padding: 0 20px 16px;
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 20%, transparent);
+  border-bottom: 1px solid var(--border);
 }
 
 /* `.pr-body-content` (the boxed markdown container shared with NodeDetailsPanel)
@@ -316,13 +316,13 @@
 .pr-files-header {
   padding: 10px 20px;
   font-size: 0.78rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted-foreground);
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 15%, transparent);
+  border-bottom: 1px solid var(--border);
 }
 
 .pr-file-row {
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 10%, transparent);
+  border-bottom: 1px solid var(--border);
 }
 
 .pr-file-header {
@@ -352,23 +352,23 @@
   justify-content: center;
   border-radius: 3px;
   font-size: 0.65rem;
-  font-weight: 700;
+  font-weight: 600;
   flex-shrink: 0;
 }
 
 .pr-file-status-added {
-  background: color-mix(in oklch, #22c55e 15%, transparent);
-  color: #22c55e;
+  background: color-mix(in oklch, var(--success, #22c55e) 15%, transparent);
+  color: var(--success, #22c55e);
 }
 
 .pr-file-status-modified {
-  background: color-mix(in oklch, #f59e0b 15%, transparent);
-  color: #f59e0b;
+  background: color-mix(in oklch, var(--warning, #f59e0b) 15%, transparent);
+  color: var(--warning, #f59e0b);
 }
 
 .pr-file-status-removed {
-  background: color-mix(in oklch, #ef4444 15%, transparent);
-  color: #ef4444;
+  background: color-mix(in oklch, var(--destructive, #ef4444) 15%, transparent);
+  color: var(--destructive, #ef4444);
 }
 
 .pr-file-status-renamed {

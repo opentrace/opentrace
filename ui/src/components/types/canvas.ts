@@ -98,6 +98,12 @@ export interface GraphCanvasProps {
   /** User edge-opacity multiplier (1.0 = default). Scales the renderer's
    *  zoom-driven edge opacity so edges can be made more/less visible. */
   edgeOpacity?: number;
+  /** Light pulses travelling along edges once the layout has settled. Only run
+   *  where the device can afford it. Default true. */
+  edgePulses?: boolean;
+  /** Canvas edges (px) covered by bars and panels; the graph is centered and
+   *  fitted in the remaining space. */
+  viewInset?: { left: number; right: number; top: number; bottom: number };
   /** Charge/repulsion strength (negative = repel). Persisted physics setting;
    *  re-applied on prop change so a saved value takes effect on load, not just
    *  on a live slider drag (same pattern as `zoomSizeExponent`/`labelScale`). */

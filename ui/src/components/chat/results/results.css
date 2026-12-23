@@ -26,7 +26,7 @@
 
 .result-list-header {
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted-foreground);
   padding: 2px 0 4px;
   letter-spacing: 0.02em;
@@ -41,7 +41,7 @@
   padding: 5px 8px;
   min-width: 0;
   cursor: pointer;
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 15%, transparent);
+  border-bottom: 1px solid var(--border);
   transition: background 0.12s;
 }
 
@@ -58,12 +58,12 @@
 .result-type-badge {
   flex-shrink: 0;
   font-size: 0.6rem;
-  font-weight: 600;
+  font-weight: 500;
   padding: 1px 7px;
   border-radius: 999px;
   text-transform: capitalize;
   line-height: 1.5;
-  color: #fff;
+  color: var(--primary-foreground);
 }
 
 /* ── Node name ───────────────────────────── */
@@ -140,12 +140,12 @@
   padding: 6px 8px;
   background: color-mix(in oklch, var(--accent) 15%, transparent);
   border-radius: calc(var(--radius) - 2px);
-  border: 1px solid color-mix(in oklch, var(--border) 15%, transparent);
+  border: 1px solid var(--border);
 }
 
 .result-props-key {
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted-foreground);
   padding: 2px 0;
   white-space: nowrap;

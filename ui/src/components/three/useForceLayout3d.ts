@@ -28,6 +28,7 @@ import type {
   CommunityData,
   LayoutConfig,
 } from '../graph/types';
+import { LinkCounter } from '../graph/edgeTable';
 import { endpointId, nodeSize } from '../graph/layoutHelpers';
 import { AppendTracker } from './appendPrefix';
 import { selectBreakpoint } from './scaleBreakpoints';
@@ -75,19 +76,15 @@ export interface LayoutLink {
  *  "Touches a new node" is NOT a reliable new-link test: the pipeline's
  *  resolve stage emits CALLS/IMPORTS edges between nodes that both streamed
  *  in earlier batches. */
-function takeUnsentLinks(
-  links: LayoutLink[],
-  sent: Map<string, number>,
-): LayoutLink[] {
-  const counts = new Map<string, number>();
+function takeUnsentLinks(links: LayoutLink[], sent: LinkCounter): LayoutLink[] {
+  const counts = new LinkCounter();
   const out: LayoutLink[] = [];
   for (const l of links) {
-    const key = `${l.source}|${l.target}`;
-    const c = (counts.get(key) ?? 0) + 1;
-    counts.set(key, c);
-    if (c > (sent.get(key) ?? 0)) {
+    // Every link counted here ends up in `sent`, so its count there is always
+    // at least the running count.
+    if (counts.add(l.source, l.target) > sent.count(l.source, l.target)) {
       out.push(l);
-      sent.set(key, c);
+      sent.add(l.source, l.target);
     }
   }
   return out;
@@ -122,7 +119,7 @@ function takeUnsentLinks(
 export class LayoutLinkCollector {
   private tracker = new AppendTracker<GraphLink>();
   private pendingExcluded: GraphLink[] = [];
-  private sent = new Map<string, number>();
+  private sent = new LinkCounter();
   private sentTotal = 0;
   private eligible = false;
 
@@ -130,7 +127,7 @@ export class LayoutLinkCollector {
   reset(): void {
     this.tracker.reset();
     this.pendingExcluded = [];
-    this.sent = new Map();
+    this.sent = new LinkCounter();
     this.sentTotal = 0;
     this.eligible = false;
   }
@@ -220,8 +217,7 @@ export class LayoutLinkCollector {
     // scan records — keying raw endpoints would make a MIRRORS edge look
     // unsent on every collect and re-post it forever.
     const [from, to] = orient(link, source, target);
-    const key = `${from}|${to}`;
-    this.sent.set(key, (this.sent.get(key) ?? 0) + 1);
+    this.sent.add(from, to);
     this.sentTotal++;
     out.push({
       source: from,
@@ -252,8 +248,11 @@ export interface UseForceLayout3dResult {
   positions: Map<string, { x: number; y: number }>;
   nodeSizes: Map<string, number>;
   simRunning: boolean;
+  /** Goes up each time the layout settles. A layout that settles at once never
+   *  shows as `simRunning` going true and back. */
+  settleCount: number;
   reheat: () => void;
-  reseed: () => void;
+  reseed: (options?: { afterBuild?: boolean }) => void;
   setNebula: (enabled: boolean, baseMode: LayoutMode) => void;
   restart: () => void;
   toggleSim: () => void;
@@ -304,6 +303,7 @@ export function useForceLayout3d(
   // rebuild (fresh graph).
   const liveBuiltRef = useRef(false);
   const [simRunning, setSimRunning] = useState(true);
+  const [settleCount, setSettleCount] = useState(0);
   const simRunningRef = useRef(true);
   const workerRef = useRef<Worker | null>(null);
   const unmountedRef = useRef(false);
@@ -748,10 +748,19 @@ export function useForceLayout3d(
         case 'positions':
           applyPositionBuffer(e.data.buffer);
           onTickRef.current(positionsRef.current, e.data.buffer);
+          // Both consumers above copy what they need, so hand it back.
+          worker.postMessage(
+            {
+              type: 'recycle',
+              buffer: e.data.buffer,
+            } satisfies Worker3DInMessage,
+            [e.data.buffer.buffer],
+          );
           break;
         case 'settled':
           simRunningRef.current = false;
           setSimRunning(false);
+          setSettleCount((c) => c + 1);
           break;
       }
     };
@@ -764,6 +773,7 @@ export function useForceLayout3d(
       communities: communityData.assignments,
       nodeTypes: typeById,
       dimensions: dimensionsRef.current,
+      growing: growBuildRef.current,
       config: {
         chargeStrength: layoutConfig.chargeStrength,
         linkDistance: layoutConfig.linkDistance,
@@ -815,12 +825,17 @@ export function useForceLayout3d(
   }, [postToWorker]);
 
   /** Re-lay-out the graph from scratch (fresh seed) — used on preset switches
-   *  so the result is independent of the layout currently on screen. */
-  const reseed = useCallback(() => {
-    postToWorker({ type: 'reseed' });
-    simRunningRef.current = true;
-    setSimRunning(true);
-  }, [postToWorker]);
+   *  and at the end of a live build, so the result is independent of the layout
+   *  currently on screen. With `afterBuild`, a graph that already grew in its
+   *  final shape is left as it is. */
+  const reseed = useCallback(
+    (options?: { afterBuild?: boolean }) => {
+      postToWorker({ type: 'reseed', afterBuild: options?.afterBuild });
+      simRunningRef.current = true;
+      setSimRunning(true);
+    },
+    [postToWorker],
+  );
 
   /** Toggle the nebula cloud layout. `baseMode` is the layout to fall back to
    *  when disabling (the app's current layout mode). */
@@ -958,6 +973,7 @@ export function useForceLayout3d(
     positions: positionsRef.current,
     nodeSizes,
     simRunning,
+    settleCount,
     reheat,
     reseed,
     setNebula,

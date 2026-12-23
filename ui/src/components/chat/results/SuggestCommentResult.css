@@ -34,7 +34,7 @@
   gap: 8px;
   margin-bottom: 10px;
   font-size: 0.78rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--foreground);
 }
 
@@ -70,7 +70,7 @@
   padding: 10px 12px;
   border-radius: calc(var(--radius) - 2px);
   background: color-mix(in oklch, var(--background) 80%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 15%, transparent);
+  border: 1px solid var(--border);
 }
 
 .suggest-comment-preview > :first-child {
@@ -111,14 +111,14 @@
   align-items: center;
   gap: 8px;
   padding-top: 10px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 20%, transparent);
+  border-top: 1px solid var(--border);
 }
 
 .suggest-comment-btn {
   padding: 6px 14px;
   border-radius: calc(var(--radius) - 2px);
   font-size: 0.78rem;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -127,7 +127,7 @@
 .suggest-comment-done {
   background: transparent;
   color: var(--muted-foreground);
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  border: 1px solid var(--border);
 }
 
 .suggest-comment-edit:hover,
@@ -138,7 +138,7 @@
 
 .suggest-comment-post {
   background: var(--primary, #3b82f6);
-  color: #fff;
+  color: var(--primary-foreground);
   border: none;
 }
 
@@ -169,8 +169,8 @@
   align-items: center;
   gap: 6px;
   padding-top: 10px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 20%, transparent);
+  border-top: 1px solid var(--border);
   font-size: 0.78rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--success, #22c55e);
 }

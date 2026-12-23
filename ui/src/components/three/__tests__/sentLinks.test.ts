@@ -18,7 +18,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { GraphLink } from '../../graph/types';
 import { AppendTracker } from '../appendPrefix';
-import { renderLinkKey, takeUnsentRenderLinks } from '../sentLinks';
+import { LinkCounter } from '../../graph/edgeTable';
+import { takeUnsentRenderLinks } from '../sentLinks';
 
 const link = (source: string, target: string, label = 'CALLS'): GraphLink => ({
   source,
@@ -26,37 +27,27 @@ const link = (source: string, target: string, label = 'CALLS'): GraphLink => ({
   label,
 });
 
-describe('renderLinkKey', () => {
-  it('matches the renderer edgeKeySet format (source-label-target)', () => {
-    expect(renderLinkKey(link('a', 'b', 'DEFINES'))).toBe('a-DEFINES-b');
-  });
-
-  it('resolves object endpoints (d3-mutated links) to their ids', () => {
-    const l = {
+describe('takeUnsentRenderLinks', () => {
+  it('treats object endpoints (d3-mutated links) as their ids', () => {
+    const sent = new LinkCounter();
+    const mutated = {
       source: { id: 'a' },
       target: { id: 'b' },
       label: 'CALLS',
     } as unknown as GraphLink;
-    expect(renderLinkKey(l)).toBe('a-CALLS-b');
+    takeUnsentRenderLinks([mutated], sent);
+    expect(takeUnsentRenderLinks([link('a', 'b')], sent)).toEqual([]);
   });
 
-  it('distinguishes links by label', () => {
-    expect(renderLinkKey(link('a', 'b', 'CALLS'))).not.toBe(
-      renderLinkKey(link('a', 'b', 'IMPORTS')),
-    );
-  });
-});
-
-describe('takeUnsentRenderLinks', () => {
   it('returns all links on first call and records them as sent', () => {
-    const sent = new Set<string>();
+    const sent = new LinkCounter();
     const links = [link('a', 'b'), link('b', 'c')];
     expect(takeUnsentRenderLinks(links, sent)).toEqual(links);
     expect(sent.size).toBe(2);
   });
 
   it('returns nothing when re-fed the same full link list (same-nodes flush)', () => {
-    const sent = new Set<string>();
+    const sent = new LinkCounter();
     const links = [link('a', 'b'), link('b', 'c')];
     takeUnsentRenderLinks(links, sent);
     expect(takeUnsentRenderLinks(links, sent)).toEqual([]);
@@ -66,7 +57,7 @@ describe('takeUnsentRenderLinks', () => {
     // Batch 1: nodes a,b and their edge. Batch 2 adds node c — plus a resolve
     // edge a→b whose endpoints BOTH pre-date the batch. An endpoint-membership
     // filter (!prevIds.has(s) || !prevIds.has(t)) would drop it.
-    const sent = new Set<string>();
+    const sent = new LinkCounter();
     takeUnsentRenderLinks([link('a', 'b', 'DEFINES')], sent);
     const batch2 = [
       link('a', 'b', 'DEFINES'), // already sent
@@ -80,7 +71,7 @@ describe('takeUnsentRenderLinks', () => {
   });
 
   it('dedups repeated identical links within one batch (renderer dedups by key too)', () => {
-    const sent = new Set<string>();
+    const sent = new LinkCounter();
     const out = takeUnsentRenderLinks([link('a', 'b'), link('a', 'b')], sent);
     expect(out).toEqual([link('a', 'b')]);
   });
@@ -88,8 +79,8 @@ describe('takeUnsentRenderLinks', () => {
 
 describe('takeUnsentRenderLinks with an AppendTracker (prefix skip)', () => {
   it('matches the full-scan output across append-only batches', () => {
-    const sentFast = new Set<string>();
-    const sentFull = new Set<string>();
+    const sentFast = new LinkCounter();
+    const sentFull = new LinkCounter();
     const tracker = new AppendTracker<GraphLink>();
 
     let list = [link('a', 'b', 'DEFINES')];
@@ -102,11 +93,14 @@ describe('takeUnsentRenderLinks with an AppendTracker (prefix skip)', () => {
     expect(takeUnsentRenderLinks(list, sentFast, tracker)).toEqual(
       takeUnsentRenderLinks(list, sentFull),
     );
-    expect(sentFast).toEqual(sentFull);
+    expect(sentFast.size).toBe(sentFull.size);
+    for (const l of list) {
+      expect(sentFast.count(l.source, l.target, l.label)).toBeGreaterThan(0);
+    }
   });
 
   it('returns only the new suffix links on the fast path', () => {
-    const sent = new Set<string>();
+    const sent = new LinkCounter();
     const tracker = new AppendTracker<GraphLink>();
     const batch1 = [link('a', 'b'), link('b', 'c')];
     takeUnsentRenderLinks(batch1, sent, tracker);
@@ -117,7 +111,7 @@ describe('takeUnsentRenderLinks with an AppendTracker (prefix skip)', () => {
   });
 
   it('still dedups suffix links whose key is already sent', () => {
-    const sent = new Set<string>();
+    const sent = new LinkCounter();
     const tracker = new AppendTracker<GraphLink>();
     const batch1 = [link('a', 'b')];
     takeUnsentRenderLinks(batch1, sent, tracker);
@@ -128,7 +122,7 @@ describe('takeUnsentRenderLinks with an AppendTracker (prefix skip)', () => {
   });
 
   it('falls back to a full scan when the list is replaced (reload)', () => {
-    const sent = new Set<string>();
+    const sent = new LinkCounter();
     const tracker = new AppendTracker<GraphLink>();
     takeUnsentRenderLinks([link('a', 'b')], sent, tracker);
     // Fresh array with fresh objects — prefix identity broken.
@@ -139,7 +133,7 @@ describe('takeUnsentRenderLinks with an AppendTracker (prefix skip)', () => {
   });
 
   it('falls back to a full scan on shrink, then recovers on later appends', () => {
-    const sent = new Set<string>();
+    const sent = new LinkCounter();
     const tracker = new AppendTracker<GraphLink>();
     const full = [link('a', 'b'), link('b', 'c'), link('c', 'd')];
     takeUnsentRenderLinks(full, sent, tracker);
@@ -154,12 +148,12 @@ describe('takeUnsentRenderLinks with an AppendTracker (prefix skip)', () => {
   });
 
   it('a reset tracker + fresh sent set re-sends everything (full setData path)', () => {
-    const sent = new Set<string>();
+    const sent = new LinkCounter();
     const tracker = new AppendTracker<GraphLink>();
     const list = [link('a', 'b'), link('b', 'c')];
     takeUnsentRenderLinks(list, sent, tracker);
     // Mirror ThreeGraphCanvas's full-rebuild branch: reset both together.
-    const freshSent = new Set<string>();
+    const freshSent = new LinkCounter();
     tracker.reset();
     expect(takeUnsentRenderLinks(list, freshSent, tracker)).toEqual(list);
   });

@@ -27,7 +27,6 @@
 import {
   forceSimulation,
   forceLink,
-  forceManyBody,
   forceCenter,
   forceX,
   forceY,
@@ -39,6 +38,9 @@ import {
 } from 'd3-force-3d';
 
 import { modeChargeStrength, treeRelax } from './layoutChargeScale';
+
+import { fastManyBody, type FastManyBody } from './fastManyBody';
+import { placeOnSphere } from './sphereGrowth';
 
 interface SimNode extends SimulationNodeDatum {
   id: string;
@@ -72,6 +74,8 @@ export type Worker3DInMessage =
       /** id → node type. Used by the onion layout (shells by type). */
       nodeTypes?: Record<string, string>;
       dimensions?: 2 | 3;
+      /** First batch of a live build: more nodes will follow. */
+      growing?: boolean;
       config: {
         chargeStrength: number;
         linkDistance: number;
@@ -102,6 +106,8 @@ export type Worker3DInMessage =
       pinExisting?: boolean;
     }
   | { type: 'release-pins' }
+  /** The main thread is done with a posted position buffer; reuse it. */
+  | { type: 'recycle'; buffer: Float64Array }
   | {
       type: 'update-config';
       chargeStrength?: number;
@@ -120,7 +126,13 @@ export type Worker3DInMessage =
   | { type: 'fix-node'; nodeId: string; x: number; y: number }
   | { type: 'unfix-node'; nodeId: string }
   | { type: 'reheat' }
-  | { type: 'reseed' }
+  | {
+      type: 'reseed';
+      /** Sent when a live build ends. A graph that grew in its final shape
+       *  stays put. Any other keeps its current shape on screen until the new
+       *  one has opened up, hiding the collapse a fresh start begins with. */
+      afterBuild?: boolean;
+    }
   | { type: 'set-nebula'; enabled: boolean; baseMode: LayoutMode }
   | { type: 'stop' }
   | { type: 'start' }
@@ -191,6 +203,9 @@ let streamInterval: ReturnType<typeof setInterval> | null = null;
 // the clean mind-map starburst rather than relaxing into a ball.
 let treeSeed = new Float64Array(0);
 
+/** True while a held reseed is still opening up; nothing is posted until then. */
+let holdPosts = false;
+
 // computeNebulaCloud() target positions; the nebula sim gently anchors each
 // node here (see makeNebulaAnchorForce) so the cloud's density gradient holds.
 let nebulaSeed = new Float64Array(0);
@@ -217,6 +232,21 @@ const SETTLE_ALPHA = 0.02;
 // the requested theta here rather than mutating the shared breakpoints (those
 // also feed the Pixi renderer, which we don't want to perturb).
 const FAST_BARNES_HUT_THETA = 1.5;
+/** Longest a (re)heated layout may keep moving. Tick cost grows with the graph
+ *  and shrinks with the machine, so a fixed number of ticks means seconds on
+ *  one device and minutes on another. Past this budget the simulation cools
+ *  faster, trading a little polish for a graph that holds still. */
+const SETTLE_BUDGET_MS = 9000;
+/** Fewest ticks a full cool-down may be squeezed into; below this the layout
+ *  freezes before clusters have formed. */
+const MIN_SETTLE_TICKS = 36;
+/** Heat for each batch of a live build: just enough to make room for it. */
+const LIVE_ADD_ALPHA = 0.12;
+/** A held reseed starts posting positions once alpha falls to this: by then the
+ *  graph has expanded from its seed to roughly its final extent. */
+const HOLD_UNTIL_ALPHA = 0.5;
+/** Longest the first layout pass may run before anything is shown. */
+const FIRST_PAINT_BUDGET_MS = 350;
 // Tree mode is a DETERMINISTIC radial mind-map: nodes are anchored to their
 // computeRadialTree() positions (root/repo at centre, folders branching out in
 // clean spokes, leaves on the rim) so it reads as an organised starburst, not a
@@ -298,9 +328,36 @@ const NEBULA_CORE_INSET = 0.14;
 
 // ─── Helpers ────────────────────────────────────────────────────────────
 
+/** Position buffers handed back by the main thread. Without reuse, a 140k-node
+ *  graph streams ~3.4 MB of fresh memory several times a second, and hundreds
+ *  of megabytes pile up between garbage collections. */
+const spareBuffers: ArrayBufferLike[] = [];
+const MAX_SPARE_BUFFERS = 2;
+
+/** Radius the compact layout is contained in. */
+function compactRadius(nodeCount: number): number {
+  return Math.sqrt(nodeCount) * compactConfig.radiusScale;
+}
+
+/** True when the layout is a plain sphere (the Planet view), which a live build
+ *  can grow directly. Community pull makes clusters instead, and those are only
+ *  known once the graph is complete. */
+function growsAsSphere(): boolean {
+  return (
+    currentMode === 'compact' && nDim === 3 && compactConfig.communityPull === 0
+  );
+}
+
 function buildPositionBuffer(): Float64Array {
   // Stride 3 — [x,y,z]. z is 0 in 2D mode.
-  const buf = new Float64Array(simNodes.length * 3);
+  const length = simNodes.length * 3;
+  const bytes = length * Float64Array.BYTES_PER_ELEMENT;
+  let spare = spareBuffers.pop();
+  // Outgrown while indexing: allocate with headroom so the next batches fit.
+  if (spare && spare.byteLength < bytes) {
+    spare = new ArrayBuffer(Math.ceil((length * 1.25) / 3) * 24);
+  }
+  const buf = new Float64Array(spare ?? new ArrayBuffer(bytes), 0, length);
   for (let i = 0; i < simNodes.length; i++) {
     buf[i * 3] = simNodes[i].x ?? 0;
     buf[i * 3 + 1] = simNodes[i].y ?? 0;
@@ -331,6 +388,7 @@ function startStreaming(): void {
   streamInterval = setInterval(() => {
     if (!sim) return;
     if (sim.alpha() < SETTLE_ALPHA) {
+      holdPosts = false;
       postPositions();
       stopStreaming();
       settled = true;
@@ -339,8 +397,19 @@ function startStreaming(): void {
       } satisfies Worker3DOutMessage);
       return;
     }
+    if (holdPosts && sim.alpha() > HOLD_UNTIL_ALPHA) return;
+    holdPosts = false;
     postPositions();
   }, interval);
+}
+
+/** The main thread assumes every message sets the layout moving. When one did
+ *  not, say so, or it would wait for a settle that never comes. */
+function confirmSettled(): void {
+  if (!settled) return;
+  (self as unknown as Worker).postMessage({
+    type: 'settled',
+  } satisfies Worker3DOutMessage);
 }
 
 function stopStreaming(): void {
@@ -568,7 +637,57 @@ function getLinkDeg(links: SimLink[]): Map<string, number> {
   return deg;
 }
 
+/**
+ * Keep the cool-down inside SETTLE_BUDGET_MS. After each tick, compare the time
+ * left with what the remaining ticks would cost at the measured tick rate, and
+ * raise `alphaDecay` when they don't fit. A machine that keeps up never leaves
+ * the layout's own (slower, nicer) cooling rate.
+ */
+function budgetCooling(s: Simulation<SimNode, SimLink>): void {
+  const baseDecay = s.alphaDecay();
+  let start = 0;
+  let last = 0;
+  let tickMs = 0;
+  let lastAlpha = 0;
+  s.on('tick', () => {
+    const now = performance.now();
+    const alpha = s.alpha();
+    if (start === 0 || alpha > lastAlpha) {
+      // First tick, or a reheat: restart the clock.
+      start = now;
+      tickMs = 0;
+      s.alphaDecay(baseDecay);
+    } else {
+      const dt = now - last;
+      tickMs = tickMs === 0 ? dt : tickMs * 0.7 + dt * 0.3;
+    }
+    last = now;
+    lastAlpha = alpha;
+    if (tickMs === 0 || alpha <= SETTLE_ALPHA) return;
+    const left = Math.log(SETTLE_ALPHA / alpha);
+    const affordable = (start + SETTLE_BUDGET_MS - now) / tickMs;
+    const floor = (MIN_SETTLE_TICKS * left) / Math.log(SETTLE_ALPHA);
+    const ticks = Math.max(affordable, floor, 1);
+    s.alphaDecay(Math.max(baseDecay, 1 - Math.exp(left / ticks)));
+  });
+}
+
 function buildSimulation(
+  nodes: SimNode[],
+  links: SimLink[],
+  config: {
+    chargeStrength: number;
+    linkDistance: number;
+    centerStrength?: number;
+  },
+  mode: LayoutMode,
+): Simulation<SimNode, SimLink> {
+  const s = createSimulation(nodes, links, config, mode);
+  budgetCooling(s);
+  return s;
+}
+
+function createSimulation(
   nodes: SimNode[],
   links: SimLink[],
   config: {
@@ -607,7 +726,7 @@ function buildSimulation(
       // Gentle repulsion — just enough to separate overlapping siblings
       // without fighting the anchor and fanning the tree into a ball.
       // (Scaling lives in modeChargeStrength, shared with update-config.)
-      forceManyBody()
+      fastManyBody()
         .strength(
           modeChargeStrength('tree', config.chargeStrength, nodes.length)!,
         )
@@ -634,7 +753,7 @@ function buildSimulation(
         .strength(0),
     ).force(
       'charge',
-      forceManyBody()
+      fastManyBody()
         .strength(
           modeChargeStrength('nebula', config.chargeStrength, nodes.length)!,
         )
@@ -695,10 +814,10 @@ function buildSimulation(
   s.force('link', linkForce);
 
   if (mode === 'compact') {
-    const compactRadius = Math.sqrt(nodes.length) * compactConfig.radiusScale;
+    const maxRadius = compactRadius(nodes.length);
     s.force(
       'charge',
-      forceManyBody().strength(config.chargeStrength).theta(defaultTheta),
+      fastManyBody().strength(config.chargeStrength).theta(defaultTheta),
     )
       .force('center', forceCenter(0, 0, 0).strength(0.3))
       .force('x', forceX<SimNode>(0).strength(compactConfig.centeringStrength))
@@ -723,8 +842,8 @@ function buildSimulation(
         const dist = is3D
           ? Math.sqrt(x * x + y * y + z * z)
           : Math.sqrt(x * x + y * y);
-        if (dist > compactRadius) {
-          const scale = compactRadius / dist;
+        if (dist > maxRadius) {
+          const scale = maxRadius / dist;
           node.x = x * scale;
           node.y = y * scale;
           if (is3D) node.z = z * scale;
@@ -756,7 +875,7 @@ function buildSimulation(
     // petals; the community force condenses each one.
     s.force(
       'charge',
-      forceManyBody().strength(config.chargeStrength).theta(defaultTheta),
+      fastManyBody().strength(config.chargeStrength).theta(defaultTheta),
     )
       // forceCenter only re-centers the centroid (a translation) — it does NOT
       // pull nodes inward. Keep it to anchor the graph, but the user-facing
@@ -1515,6 +1634,7 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
   switch (msg.type) {
     case 'init': {
       stopStreaming();
+      holdPosts = false;
       sim?.stop();
       communities = msg.communities;
       defaultTheta = Math.max(
@@ -1565,11 +1685,25 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
       if (currentMode === 'tree' || currentMode === 'spread') {
         computeRadialTree();
       } else if (currentMode === 'onion') computeOnion();
+      // The view's own settings arrive after this message, so go by the shape
+      // alone: starting on a sphere suits every 3D compact view.
+      const asSphere = !!msg.growing && currentMode === 'compact' && nDim === 3;
+      if (asSphere) {
+        const radius = compactRadius(simNodes.length);
+        for (const n of simNodes) {
+          Object.assign(n, placeOnSphere(radius, undefined));
+        }
+      }
 
       sim = buildSimulation(simNodes, simLinks, cachedConfig, currentMode);
       sim.stop();
+      if (asSphere) sim.alpha(LIVE_ADD_ALPHA);
       const INITIAL_TICKS = currentMode === 'compact' ? 30 : 10;
-      for (let i = 0; i < INITIAL_TICKS; i++) sim.tick();
+      const firstPaintBy = performance.now() + FIRST_PAINT_BUDGET_MS;
+      for (let i = 0; i < INITIAL_TICKS; i++) {
+        sim.tick();
+        if (performance.now() > firstPaintBy) break;
+      }
 
       const buf = buildPositionBuffer();
       (self as unknown as Worker).postMessage(
@@ -1580,6 +1714,13 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
       sim.restart();
       settled = false;
       startStreaming();
+      break;
+    }
+
+    case 'recycle': {
+      if (spareBuffers.length < MAX_SPARE_BUFFERS) {
+        spareBuffers.push(msg.buffer.buffer);
+      }
       break;
     }
 
@@ -1666,12 +1807,38 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
         }
       }
 
+      // Growing a sphere: put new nodes straight onto it (see sphereGrowth).
+      // The last batch can arrive just after the build ends, so this does not
+      // depend on `pinExisting`.
+      const asSphere = growsAsSphere();
+      const parentOf = new Map<string, string>();
+      if (asSphere) {
+        for (const link of msg.links) {
+          if ((link.w ?? 1) >= 1) parentOf.set(link.target, link.source);
+        }
+      }
+      const sphereRadius = compactRadius(preCount + msg.nodeIds.length);
+
       let added = 0;
       for (const id of msg.nodeIds) {
         // Skip ids that existed BEFORE this batch (index < preCount) — same
         // semantics as the old snapshot Set, which was not updated in-loop.
         const existingIdx = nodeIdToIndex.get(id);
         if (existingIdx !== undefined && existingIdx < preCount) continue;
+        if (asSphere) {
+          // The parent may have been placed earlier in this same batch.
+          const at = nodeIdToIndex.get(parentOf.get(id) ?? '');
+          const parent = at === undefined ? undefined : simNodes[at];
+          const near = parent && {
+            x: parent.x ?? 0,
+            y: parent.y ?? 0,
+            z: parent.z ?? 0,
+          };
+          simNodes.push({ id, ...placeOnSphere(sphereRadius, near) });
+          nodeIdToIndex.set(id, simNodes.length - 1);
+          added++;
+          continue;
+        }
         // Anchor = position of the recorded existing neighbour (never moved
         // by this loop — only new nodes are appended), read on demand.
         let anchor: SimNode | undefined;
@@ -1700,6 +1867,20 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
         added++;
       }
 
+      if (asSphere && added > 0) {
+        // Swell the sphere to its new size: nodes already there move straight
+        // outward and keep their places on it.
+        for (let i = 0; i < preCount; i++) {
+          const n = simNodes[i];
+          const distance = Math.hypot(n.x ?? 0, n.y ?? 0, n.z ?? 0);
+          if (distance === 0) continue;
+          const swell = sphereRadius / distance;
+          n.x = (n.x ?? 0) * swell;
+          n.y = (n.y ?? 0) * swell;
+          n.z = (n.z ?? 0) * swell;
+        }
+      }
+
       let linksAdded = 0;
       for (const link of msg.links) {
         // nodeIdToIndex now includes this batch's nodes — same membership the
@@ -1719,6 +1900,7 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
       // replays) permanently missing their relational pull.
       if (added === 0 && linksAdded === 0) break;
 
+      const heatBefore = settled ? 0 : sim.alpha();
       sim.stop();
       stopStreaming();
       // Deterministic layouts must re-seed so the newly-added nodes get a
@@ -1736,7 +1918,13 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
       // reveal isn't chasing a jumping target (reads as smooth, not jittery).
       // The final full settle happens once at end-of-build (release-pins).
       // Non-live adds reheat normally.
-      sim.alpha(msg.pinExisting ? 0.12 : 0.3).restart();
+      // A late batch must not cut short a layout that is still cooling (such as
+      // the from-scratch one at the end of a build), so never lower the heat.
+      // On a growing sphere, edges alone move nothing: only new nodes need room.
+      let heat = Math.max(0.3, heatBefore);
+      if (asSphere && added === 0) heat = heatBefore;
+      else if (asSphere || msg.pinExisting) heat = LIVE_ADD_ALPHA;
+      sim.alpha(heat).restart();
       settled = false;
       startStreaming();
       postPositions();
@@ -1777,7 +1965,10 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
           msg.linkDistance === cachedConfig.linkDistance) &&
         (msg.centerStrength === undefined ||
           msg.centerStrength === cachedConfig.centerStrength);
-      if (cfgUnchanged) break;
+      if (cfgUnchanged) {
+        confirmSettled();
+        break;
+      }
       if (msg.chargeStrength !== undefined)
         cachedConfig.chargeStrength = msg.chargeStrength;
       if (msg.linkDistance !== undefined)
@@ -1796,16 +1987,14 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
           simNodes.length,
         );
         if (scaled !== null) {
-          const charge = sim.force('charge') as
-            | ReturnType<typeof forceManyBody>
-            | undefined;
+          const charge = sim.force('charge') as FastManyBody | undefined;
           // Update in place to preserve the current theta (drag boost);
           // install fresh only if the mode was built without one.
           if (charge) charge.strength(scaled);
           else
             sim.force(
               'charge',
-              forceManyBody().strength(scaled).theta(defaultTheta),
+              fastManyBody().strength(scaled).theta(defaultTheta),
             );
         }
       }
@@ -1851,7 +2040,10 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
           msg.centeringStrength === compactConfig.centeringStrength) &&
         (msg.radiusScale === undefined ||
           msg.radiusScale === compactConfig.radiusScale);
-      if (compactUnchanged) break;
+      if (compactUnchanged) {
+        confirmSettled();
+        break;
+      }
       let needsRebuild = false;
       if (msg.radialStrength !== undefined) {
         compactConfig.radialStrength = msg.radialStrength;
@@ -1893,14 +2085,21 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
       // make the renderer snapshot the still-mid-transition positions as the
       // ambient home → the onion "click twice" bug. Let the real settle report.
       if (currentMode === 'tree' || currentMode === 'onion') {
-        if (settled) {
-          (self as unknown as Worker).postMessage({
-            type: 'settled',
-          } satisfies Worker3DOutMessage);
-        }
+        confirmSettled();
         break;
       }
       if (!sim || !cachedConfig) break;
+      if (growsAsSphere()) {
+        // Communities have no pull here, so nothing should move. Only install
+        // them, for when the user turns the pull up.
+        const heat = sim.alpha();
+        sim.stop();
+        sim = buildSimulation(simNodes, cachedLinks, cachedConfig, currentMode);
+        sim.alpha(heat);
+        if (settled) sim.stop();
+        confirmSettled();
+        break;
+      }
       sim.stop();
       sim = buildSimulation(simNodes, cachedLinks, cachedConfig, currentMode);
       // Reheat hard — community gravity was just (re)installed and needs energy
@@ -1991,6 +2190,16 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
     // before (otherwise the prior preset's shape bleeds into the new one).
     case 'reseed': {
       if (!sim || !cachedConfig) break;
+      if (msg.afterBuild && growsAsSphere()) {
+        // Already in its final shape: hold still right here.
+        sim.stop();
+        stopStreaming();
+        postPositions();
+        settled = true;
+        confirmSettled();
+        break;
+      }
+      holdPosts = msg.afterBuild ?? false;
       sim.stop();
       // Deterministic layouts (nebula/tree/onion) re-derive their positions from
       // scratch — they IGNORE the prior arrangement, so reseeding = recompute.
@@ -2056,18 +2265,14 @@ self.onmessage = (e: MessageEvent<Worker3DInMessage>) => {
 
     case 'boost-theta': {
       if (!sim) break;
-      const charge = sim.force('charge') as
-        | ReturnType<typeof forceManyBody>
-        | undefined;
+      const charge = sim.force('charge') as FastManyBody | undefined;
       if (charge) charge.theta(dragTheta);
       break;
     }
 
     case 'reset-theta': {
       if (!sim) break;
-      const charge = sim.force('charge') as
-        | ReturnType<typeof forceManyBody>
-        | undefined;
+      const charge = sim.force('charge') as FastManyBody | undefined;
       if (charge) charge.theta(defaultTheta);
       break;
     }

@@ -25,10 +25,9 @@
   align-items: center;
   gap: 16px;
   background: color-mix(in oklch, var(--background) 85%, transparent);
-  backdrop-filter: blur(8px);
   padding: 10px 16px;
   border-radius: calc(var(--radius) + 2px);
-  border: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border: 1px solid var(--border);
 }
 
 .legend-item {
@@ -48,7 +47,7 @@
 }
 
 .legend-count {
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
 }

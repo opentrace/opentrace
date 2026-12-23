@@ -276,7 +276,9 @@ export interface PersistedSettings {
   edgeOpacity: number;
   setEdgeOpacity: Dispatch<SetStateAction<number>>;
   ambientMotion: boolean;
+  edgePulses: boolean;
   setAmbientMotion: Dispatch<SetStateAction<boolean>>;
+  setEdgePulses: Dispatch<SetStateAction<boolean>>;
   rendererAutoRotate: boolean | null;
   setRendererAutoRotate: Dispatch<SetStateAction<boolean | null>>;
   physicsRunning: boolean;
@@ -567,6 +569,9 @@ export function useGraphViewer(
   const [ambientMotion, setAmbientMotion] = useState(() =>
     ps('ambientMotion', D.ambientMotion),
   );
+  const [edgePulses, setEdgePulses] = useState(() =>
+    ps('edgePulses', D.edgePulses),
+  );
 
   const [rendererAutoRotate, setRendererAutoRotate] = useState<boolean | null>(
     null,
@@ -593,6 +598,7 @@ export function useGraphViewer(
       labelScale,
       edgeOpacity,
       ambientMotion,
+      edgePulses,
     };
     // Merge into the existing entry rather than overwriting it — fields
     // owned by other writers of this shared key (e.g. `communitiesEnabled`
@@ -628,6 +634,7 @@ export function useGraphViewer(
     labelScale,
     edgeOpacity,
     ambientMotion,
+    edgePulses,
   ]);
 
   // ─── Search / reset / suggestions / filter ─────────────────────────────
@@ -702,6 +709,7 @@ export function useGraphViewer(
     setLabelScale(D.labelScale);
     setEdgeOpacity(D.edgeOpacity);
     setAmbientMotion(D.ambientMotion);
+    setEdgePulses(D.edgePulses);
     setCommunitiesEnabled(D.communitiesEnabled);
     setRendererAutoRotate(null);
     try {
@@ -954,7 +962,13 @@ export function useGraphViewer(
       }
     }
     const suggestions: SearchSuggestion[] = [];
+    const typeColors = new Map<string, string>();
     for (const [name, info] of nameMap) {
+      let color = typeColors.get(info.type);
+      if (color === undefined) {
+        color = getNodeColor(info.type);
+        typeColors.set(info.type, color);
+      }
       const cLabel =
         info.communityId !== undefined
           ? communityData.names.get(info.communityId)
@@ -966,7 +980,7 @@ export function useGraphViewer(
       suggestions.push({
         label: name,
         category: 'name',
-        color: getNodeColor(info.type),
+        color,
         communityLabel: cLabel,
         communityColor: cColor,
         nodeId: info.nodeId,
@@ -1137,6 +1151,8 @@ export function useGraphViewer(
       setEdgeOpacity,
       ambientMotion,
       setAmbientMotion,
+      edgePulses,
+      setEdgePulses,
       rendererAutoRotate,
       setRendererAutoRotate,
       physicsRunning,
@@ -1165,6 +1181,7 @@ export function useGraphViewer(
       labelScale,
       edgeOpacity,
       ambientMotion,
+      edgePulses,
       rendererAutoRotate,
       physicsRunning,
       resetSettings,

@@ -244,6 +244,13 @@ export function isOomJobError(message: string | null | undefined): boolean {
  *  worker pool would cost more than it saves. Above it, parse in parallel. */
 const PARALLEL_EXTRACT_MIN_FILES = 40;
 
+/** Relationships handed to the store per write. The store groups each write by
+ *  node-type pair, one COPY per group, so much smaller slices would multiply
+ *  the number of COPYs. */
+const REL_DRAIN_CHUNK = 60_000;
+/** The same on phones, where a lower peak matters more than a few seconds. */
+const REL_DRAIN_CHUNK_CONSTRAINED = 20_000;
+
 export class BrowserJobService implements JobService {
   private store: GraphStore;
 
@@ -341,21 +348,26 @@ export class BrowserJobService implements JobService {
     let persistedNodes = 0;
     let persistedRels = 0;
     let storeStage: StoreStage | undefined;
+    /** The repo being written: set at the first write, cleared once all of its
+     *  nodes and relationships are saved. */
+    let halfSavedRepo: string | null = null;
 
     const run = async () => {
       const pipelineStartTime = performance.now();
       debug.start();
 
-      // 1. Initialize parsers + DB in parallel
-      debug.log('init', 'loading tree-sitter parsers + DB');
+      // 1. Initialize the DB. Parsers load later, where they are used: the
+      //    worker pool loads its own, so a large repo never needs the ~100 MB
+      //    of grammars on this thread.
+      debug.log('init', 'starting DB');
       channel.push({
         ...emptyEvent(),
         kind: JobEventKind.JOB_EVENT_KIND_PROGRESS,
         phase: JobPhase.JOB_PHASE_INITIALIZING,
         message: 'Initializing',
       });
-      await Promise.all([ensureParsers(), this.store.ensureReady?.()]);
-      debug.log('init', 'parsers + DB ready');
+      await this.store.ensureReady?.();
+      debug.log('init', 'DB ready');
       channel.push({
         ...emptyEvent(),
         kind: JobEventKind.JOB_EVENT_KIND_STAGE_COMPLETE,
@@ -586,7 +598,93 @@ export class BrowserJobService implements JobService {
         }
       }
 
-      const symbolNodes: GraphNode[] = [];
+      const summarizeStage = new SummarizeStage();
+      const store = (storeStage = new StoreStage());
+      persistedNodes = 0;
+      persistedRels = 0;
+
+      // WASM memory diagnostics (only available on LadybugGraphStore)
+      const wasmMB = () => {
+        const s = this.store as { getWasmMemoryMB?: () => number };
+        return s.getWasmMemoryMB ? s.getWasmMemoryMB() : -1;
+      };
+
+      /** Drain buffered nodes from the store stage and persist them. */
+      const drainNodesToStore = async () => {
+        const nodes = storeStage!.drainNodes();
+        if (nodes.length === 0) return;
+        halfSavedRepo = repoId;
+        debug.log(
+          'store',
+          `draining ${nodes.length} nodes (wasm=${wasmMB().toFixed(0)}MB)`,
+        );
+        await this.store.importBatch({
+          nodes: nodes.map((n) => ({
+            id: n.id,
+            type: n.type,
+            name: n.name,
+            properties: n.properties,
+          })),
+          relationships: [],
+        });
+        await this.store.flush();
+        persistedNodes += nodes.length;
+        // No live-stream re-push here: every drained node was already
+        // streamed (structural seeds up front; symbols + new Dependency
+        // nodes via flushLiveBatch as they were parsed), and the consumer
+        // (useGraphData pushLiveBatch) drops already-seen ids — the
+        // duplicate delivery was pure event/allocation overhead.
+      };
+
+      /** Drain buffered relationships from the store stage and persist them. */
+      const drainRelsToStore = async () => {
+        const rels = storeStage!.drainRelationships();
+        if (rels.length === 0) return;
+        debug.log('store', `draining ${rels.length} rels`);
+        // In slices, letting go of each one as it is handed over: sending all
+        // of them at once kept three full copies alive (here, in transit and
+        // in the store), which was the highest point of the whole job.
+        const step = isConstrainedDevice()
+          ? REL_DRAIN_CHUNK_CONSTRAINED
+          : REL_DRAIN_CHUNK;
+        for (let start = 0; start < rels.length; start += step) {
+          if (cancelled) return;
+          const end = Math.min(start + step, rels.length);
+          const slice: GraphRelationship[] = [];
+          for (let i = start; i < end; i++) {
+            const { id, type, source_id, target_id, properties } = rels[i];
+            slice.push({ id, type, source_id, target_id, properties });
+            rels[i] = undefined as unknown as GraphRelationship;
+          }
+          await this.store.importBatch({ nodes: [], relationships: slice });
+          await this.store.flush();
+          persistedRels += slice.length;
+        }
+      };
+
+      // Symbols are saved while parsing continues, instead of piling up here
+      // until every file is done. The store is idle during parsing, so this
+      // shortens the job as well as its memory use.
+      let symbolCount = 0;
+      let savingSymbols: Promise<void> = Promise.resolve();
+      let saveError: unknown;
+      const saveSymbols = (nodes: GraphNode[]) => {
+        for (const node of nodes) {
+          summarizeStage.process(node);
+          store.process(node);
+        }
+        symbolCount += nodes.length;
+        if (!store.needsDrain()) return;
+        savingSymbols = savingSymbols.then(async () => {
+          if (cancelled || saveError !== undefined) return;
+          try {
+            await drainNodesToStore();
+          } catch (err) {
+            saveError = err; // rethrown once parsing has wound down
+          }
+        });
+      };
+
       const symbolRels: GraphRelationship[] = [];
       let extractedCount = 0;
       let lastParseYield = 0;
@@ -644,7 +742,7 @@ export class BrowserJobService implements JobService {
           importResult,
           extractionState,
         );
-        pushAll(symbolNodes, merged.nodes);
+        saveSymbols(merged.nodes);
         pushAll(symbolRels, merged.relationships);
         // Queue this file's symbols for the live build, plus any brand-new
         // Dependency nodes it discovered (so IMPORTS edges to them resolve
@@ -727,6 +825,7 @@ export class BrowserJobService implements JobService {
         }
       } else {
         // Tiny repo — parse on the main thread (avoids worker spin-up cost).
+        await ensureParsers();
         for (const ref of extractRefs) {
           if (cancelled) break;
           const content = takeContent(ref.fileId);
@@ -762,6 +861,9 @@ export class BrowserJobService implements JobService {
         }
       }
       flushLiveBatch(); // push whatever's left below the chunk threshold
+      await savingSymbols;
+      if (cancelled) return;
+      if (saveError !== undefined) throw saveError;
       fileContentMap.clear();
       emitParseProgress(true);
       // Parsing runs through the worker pool, not the concurrent scheduler,
@@ -779,8 +881,6 @@ export class BrowserJobService implements JobService {
       // 5. Build the rest of the pipeline — extraction is already done, so no
       //    FileCacheStage / ExtractStage. Symbol nodes are fed as seeds.
       const resolveStage = new ResolveStage(extractionState);
-      const summarizeStage = new SummarizeStage();
-      storeStage = new StoreStage();
       // On a constrained device (phone), a large repo's embedding stage loads an
       // onnxruntime runtime on top of the already-resident graph and overflows
       // the browser's per-tab memory cap (iOS Safari kills the tab ~1–1.5 GB) —
@@ -803,22 +903,28 @@ export class BrowserJobService implements JobService {
       // Pre-feed scanning + symbol (DEFINES/IMPORTS) rels into the store stage.
       storeStage.addRelationships(scanningRels);
       storeStage.addRelationships(symbolRels);
+      const structuralRelCount = scanningRels.length + symbolRels.length;
 
       // Seeds for PERSISTENCE: the structural skeleton (streamed to the live
       // build up front) + external Dependency nodes discovered during import
-      // analysis (streamed as they were found) + the extracted symbol nodes
-      // (streamed as they were parsed). Everything is already on screen; the
-      // pipeline below just persists it + resolves calls.
+      // analysis (streamed as they were found). Symbol nodes were saved during
+      // parsing (saveSymbols). Everything is already on screen; the pipeline
+      // below just persists the rest + resolves calls.
       const seeds: GraphNode[] = structuralSeeds.slice();
       pushAll(seeds, extractionState.pendingPackageNodes);
-      pushAll(seeds, symbolNodes);
 
       debug.log(
         'pipeline',
-        `${seeds.length} seeds (${symbolNodes.length} symbols), ${
-          scanningRels.length + symbolRels.length
-        } rels`,
+        `${seeds.length} seeds (${symbolCount} symbols saved), ${structuralRelCount} rels`,
       );
+
+      // The stages own everything from here. Empty the staging arrays so each
+      // node and relationship can be freed as soon as it has been persisted,
+      // instead of all of them living until the job ends.
+      scanningRels.length = 0;
+      symbolRels.length = 0;
+      structuralSeeds.length = 0;
+      extractionState.pendingPackageNodes.length = 0;
 
       // 6. Run concurrent pipeline (resolve → summarize → store → embed)
       const stages = [
@@ -829,10 +935,6 @@ export class BrowserJobService implements JobService {
       ];
       const concurrentPipeline = runNodePipeline({ ctx, stages, seeds });
 
-      // Reset persisted counts for this pipeline run
-      persistedNodes = 0;
-      persistedRels = 0;
-
       // Per-stage counters for UI progress
       const stageCounts: Record<string, number> = {};
       // Total items each stage will process (estimated from seed count;
@@ -842,59 +944,9 @@ export class BrowserJobService implements JobService {
       // Track per-stage last-yield time so each stage gets throttled independently
       const stageLastYield: Record<string, number> = {};
 
-      // WASM memory diagnostics (only available on LadybugGraphStore)
-      const wasmMB = () => {
-        const s = this.store as { getWasmMemoryMB?: () => number };
-        return s.getWasmMemoryMB ? s.getWasmMemoryMB() : -1;
-      };
-
-      /** Drain buffered nodes from the store stage and persist them. */
-      const drainNodesToStore = async () => {
-        const nodes = storeStage!.drainNodes();
-        if (nodes.length === 0) return;
-        debug.log(
-          'store',
-          `draining ${nodes.length} nodes (wasm=${wasmMB().toFixed(0)}MB)`,
-        );
-        await this.store.importBatch({
-          nodes: nodes.map((n) => ({
-            id: n.id,
-            type: n.type,
-            name: n.name,
-            properties: n.properties,
-          })),
-          relationships: [],
-        });
-        await this.store.flush();
-        persistedNodes += nodes.length;
-        // No live-stream re-push here: every drained node was already
-        // streamed (structural seeds up front; symbols + new Dependency
-        // nodes via flushLiveBatch as they were parsed), and the consumer
-        // (useGraphData pushLiveBatch) drops already-seen ids — the
-        // duplicate delivery was pure event/allocation overhead.
-      };
-
-      /** Drain buffered relationships from the store stage and persist them. */
-      const drainRelsToStore = async () => {
-        const rels = storeStage!.drainRelationships();
-        if (rels.length === 0) return;
-        debug.log('store', `draining ${rels.length} rels`);
-        await this.store.importBatch({
-          nodes: [],
-          relationships: rels.map((r) => ({
-            id: r.id,
-            type: r.type,
-            source_id: r.source_id,
-            target_id: r.target_id,
-            properties: r.properties,
-          })),
-        });
-        await this.store.flush();
-        persistedRels += rels.length;
-      };
-
       for (const event of concurrentPipeline) {
         if (cancelled) break;
+        seeds.length = 0; // queued by the pipeline on its first step
 
         debug.logEvent(event);
 
@@ -995,6 +1047,11 @@ export class BrowserJobService implements JobService {
               // ticks processed), so the sliced result is byte-identical
               // and flush() just returns it.
               if (event.stage === 'resolve') {
+                // Every node has been through the store stage by now, so the
+                // relationships found so far can be saved and freed before
+                // resolving calls adds as many again.
+                await drainNodesToStore();
+                await drainRelsToStore();
                 await resolveStage.resolveSliced(() => cancelled);
               }
               break;
@@ -1011,6 +1068,15 @@ export class BrowserJobService implements JobService {
               ) {
                 storeStage.addRelationships(event.mutation.relationships);
                 pushGraphDelta([], event.mutation.relationships);
+              }
+
+              // Calls are resolved: the symbol lookups have done their job.
+              if (event.stage === 'resolve') {
+                const { registries } = extractionState;
+                for (const registry of Object.values(registries)) {
+                  registry.clear();
+                }
+                extractionState.allCallInfo.length = 0;
               }
 
               // When the store stage flushes, persist remaining nodes then rels
@@ -1032,6 +1098,8 @@ export class BrowserJobService implements JobService {
                 await drainNodesToStore();
                 // Now all nodes are in the DB — safe to persist relationships
                 await drainRelsToStore();
+                if (cancelled) return;
+                halfSavedRepo = null;
 
                 debug.log(
                   'store',
@@ -1198,7 +1266,7 @@ export class BrowserJobService implements JobService {
     };
 
     // Fire-and-forget so the stream is returned immediately
-    run()
+    const stopped = run()
       .catch((err) => {
         // Log full error with stack trace to console for debugging
         console.error('[BrowserJobService] pipeline error:', err);
@@ -1233,9 +1301,18 @@ export class BrowserJobService implements JobService {
 
     return {
       [Symbol.asyncIterator]: () => channel[Symbol.asyncIterator](),
-      cancel() {
+      cancel: () => {
         cancelled = true;
         abortController.abort();
+        // Nodes are saved while the job runs. Without this, part of the repo
+        // would stay behind: shown as a broken graph now, and in the way of
+        // indexing the same repo again.
+        if (halfSavedRepo !== null) {
+          this.store.discardRepo?.(
+            halfSavedRepo,
+            stopped.then(() => persistedNodes),
+          );
+        }
         // Drop buffered events — a cancelled job's stale GRAPH_READY/DONE
         // must not keep driving UI state after the user hit cancel.
         channel.closeAndDrop();

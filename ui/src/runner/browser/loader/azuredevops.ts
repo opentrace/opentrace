@@ -24,9 +24,8 @@
  *  - vs-ssh.visualstudio.com/v3/{org}/{project}/{repo} (SSH, after normalization)
  */
 
-import { unzipSync } from 'fflate';
 import {
-  extractFilesFromZip,
+  extractFilesFromArchive,
   fetchResolvedArchive,
   type UrlLoaderOptions,
 } from './shared';
@@ -146,9 +145,7 @@ export async function fetchAzureDevOpsRepoTree(
     signal,
     onProgress,
   );
-  const entries = unzipSync(data);
-
-  const files = extractFilesFromZip(entries, onProgress);
+  const files = await extractFilesFromArchive(data, onProgress);
 
   return {
     owner: `${parsed.org}/${parsed.project}`,

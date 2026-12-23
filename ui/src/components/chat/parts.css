@@ -49,10 +49,8 @@
 }
 
 .thought-label {
-  font-weight: 600;
+  font-weight: 500;
   font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 
 .thought-preview {
@@ -82,7 +80,7 @@
 
 .chat-tool-call {
   background: color-mix(in oklch, var(--accent) 30%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   margin: 6px 0;
   overflow: hidden;
@@ -115,7 +113,7 @@
 }
 
 .tool-call-name {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* Status badges */
@@ -124,11 +122,9 @@
   align-items: center;
   gap: 4px;
   font-size: 0.7rem;
-  font-weight: 600;
+  font-weight: 500;
   padding: 2px 8px;
   border-radius: 999px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 
 .tool-status-badge.active {
@@ -245,7 +241,7 @@
   height: 8px;
   margin: 1px;
   border: 1.5px solid color-mix(in oklch, var(--primary) 30%, transparent);
-  border-top-color: var(--primary);
+  border-top-color: var(--ring);
   border-radius: 50%;
   animation: spin 0.6s linear infinite;
 }
@@ -263,7 +259,7 @@
 }
 
 .tool-section {
-  border: 1px solid color-mix(in oklch, var(--border) 20%, transparent);
+  border: 1px solid var(--border);
   border-radius: calc(var(--radius) - 2px);
   overflow: hidden;
 }
@@ -273,10 +269,8 @@
   padding: 4px 10px;
   cursor: pointer;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted-foreground);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   background: color-mix(in oklch, var(--accent) 20%, transparent);
   list-style: none;
   user-select: none;

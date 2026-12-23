@@ -27,6 +27,8 @@ export interface GraphThemeColors {
   labelColor: string;
   /** Label drop shadow hex, e.g. '#0d1117' */
   labelShadow: string;
+  /** Selected node + its edges, e.g. '#f97316' */
+  selection: string;
   /** Background RGB for dimColor alpha blending */
   dimBg: { r: number; g: number; b: number };
 }
@@ -35,6 +37,7 @@ const DEFAULTS: GraphThemeColors = {
   bg: '#0d1117',
   labelColor: '#e2e8f0',
   labelShadow: '#0d1117',
+  selection: '#f97316',
   dimBg: { r: 0x1a, g: 0x1b, b: 0x2e },
 };
 
@@ -63,10 +66,18 @@ export function getGraphThemeColors(): GraphThemeColors {
   const labelShadow =
     style.getPropertyValue('--graph-label-shadow').trim() ||
     DEFAULTS.labelShadow;
+  const selection =
+    style.getPropertyValue('--graph-selection').trim() || DEFAULTS.selection;
   const dimBgHex = style.getPropertyValue('--graph-dim-bg').trim() || '#1a1b2e';
   const dimBg = parseHexRgb(dimBgHex);
 
-  const colors: GraphThemeColors = { bg, labelColor, labelShadow, dimBg };
+  const colors: GraphThemeColors = {
+    bg,
+    labelColor,
+    labelShadow,
+    selection,
+    dimBg,
+  };
   cache = { themeKey, colors };
   return colors;
 }

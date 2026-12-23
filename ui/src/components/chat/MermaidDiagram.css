@@ -21,7 +21,7 @@
   padding: 0.75em;
   overflow-x: auto;
   background: color-mix(in oklch, var(--background) 80%, black);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
 }
 
@@ -61,9 +61,7 @@
 .mermaid-error-label {
   display: block;
   font-size: 0.7rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-weight: 500;
   color: var(--destructive);
   margin-bottom: 0.4em;
 }

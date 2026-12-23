@@ -33,6 +33,7 @@
 import { LadybugGraphStore } from './ladybugStore';
 import type { Embedder } from '../runner/browser/enricher/embedder/types';
 import type { LbugEngine } from './lbugEngine';
+import { packGraph, packedBuffers, type PackedGraph } from './graphTransfer';
 import type { ImportBatchRequest, SourceFile } from './types';
 
 type CallMessage = {
@@ -156,12 +157,16 @@ async function dispatch(msg: CallMessage): Promise<void> {
   const { seq, method, args } = msg;
   try {
     let value: unknown;
+    const transfer: Transferable[] = [];
     switch (method) {
       case 'ensureReady':
         value = await store.ensureReady();
         break;
       case 'fetchGraph':
-        value = await store.fetchGraph(...(args as [string?, number?]));
+        value = packGraph(
+          await store.fetchGraph(...(args as [string?, number?])),
+        );
+        transfer.push(...packedBuffers(value as PackedGraph));
         break;
       case 'fetchGraphSkeleton':
         value = await store.fetchGraphSkeleton(args[0] as string[]);
@@ -335,7 +340,6 @@ async function dispatch(msg: CallMessage): Promise<void> {
     }
 
     // Transfer Uint8Array buffers back zero-copy when the result is one.
-    const transfer: Transferable[] = [];
     if (value instanceof Uint8Array) {
       transfer.push(value.buffer);
     }

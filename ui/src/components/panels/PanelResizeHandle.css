@@ -151,7 +151,7 @@
 
 .ot-panel-resize-handle:hover::after,
 .ot-panel-resize-handle:active::after {
-  background: var(--primary);
+  background: var(--ring);
 }
 
 .ot-panel-resize-handle--left:hover::after,
@@ -191,20 +191,20 @@
 }
 
 .ot-panel--corner-active-tl::after {
-  border-top-color: var(--primary);
-  border-left-color: var(--primary);
+  border-top-color: var(--ring);
+  border-left-color: var(--ring);
 }
 .ot-panel--corner-active-tr::after {
-  border-top-color: var(--primary);
-  border-right-color: var(--primary);
+  border-top-color: var(--ring);
+  border-right-color: var(--ring);
 }
 .ot-panel--corner-active-bl::after {
-  border-bottom-color: var(--primary);
-  border-left-color: var(--primary);
+  border-bottom-color: var(--ring);
+  border-left-color: var(--ring);
 }
 .ot-panel--corner-active-br::after {
-  border-bottom-color: var(--primary);
-  border-right-color: var(--primary);
+  border-bottom-color: var(--ring);
+  border-right-color: var(--ring);
 }
 
 /* While a corner is active, hide the edge-handle bars on the two

@@ -30,7 +30,6 @@
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(4px);
   z-index: 90;
   display: flex;
   align-items: center;
@@ -44,7 +43,7 @@
   max-width: calc(100vw - 32px);
   max-height: min(640px, calc(100vh - 64px));
   border-radius: calc(var(--radius) + 8px);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   box-shadow: var(--shadow-xl);
   animation: vaultModalEnter 0.25s ease-out;
   display: flex;
@@ -215,7 +214,7 @@
   border-radius: calc(var(--radius) + 2px);
   cursor: pointer;
   font-size: 0.85rem;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.01em;
   box-shadow: 0 2px 10px -2px
     color-mix(in oklch, var(--primary) 55%, transparent);
@@ -243,7 +242,7 @@
   display: inline-flex;
   align-self: flex-start;
   margin: 12px 20px 10px;
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   border-radius: 20px;
   overflow: hidden;
 }
@@ -261,7 +260,7 @@
 }
 
 .vault-drawer__tab + .vault-drawer__tab {
-  border-left: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border-left: 1px solid var(--border);
 }
 
 .vault-drawer__tab:hover:not(.vault-drawer__tab--active) {
@@ -271,7 +270,7 @@
 .vault-drawer__tab--active {
   color: var(--primary);
   background: color-mix(in oklch, var(--primary) 10%, transparent);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .vault-drawer__badge {
@@ -280,9 +279,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 0.62rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  font-weight: 500;
   vertical-align: middle;
   line-height: 1.4;
 }
@@ -294,7 +291,7 @@
 
 .vault-drawer__inline-btn {
   background: transparent;
-  border: 1px solid color-mix(in oklch, var(--border) 50%, transparent);
+  border: 1px solid var(--border);
   color: var(--foreground);
   font: inherit;
   font-size: 0.7rem;
@@ -355,7 +352,7 @@
   flex: 1;
   padding: 6px 10px;
   border-radius: calc(var(--radius) - 2px);
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  border: 1px solid var(--border);
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;

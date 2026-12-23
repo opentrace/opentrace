@@ -32,7 +32,7 @@
  * straight edges it replaces.
  */
 
-import { ShaderMaterial, NormalBlending } from 'three';
+import { Color, ShaderMaterial, NormalBlending, Vector2 } from 'three';
 
 const VERTEX_SHADER = /* glsl */ `
   attribute float aT;      // curve parameter [0,1] for this template vertex
@@ -44,12 +44,17 @@ const VERTEX_SHADER = /* glsl */ `
   uniform float uSag;      // bow as a fraction of edge length
   uniform float uMode3d;   // 1.0 = 3D (bow horizontally), 0.0 = 2D (bow in-plane)
   uniform float uDepthBias;
+  uniform vec3 uHotColor;
+  uniform vec2 uFadeRange;   // view depth where fading starts / ends (3D)
+  uniform float uFadeAmount; // 0 = off
 
   varying vec3 vColor;
   varying float vAlpha;
 
   void main() {
-    vColor = iColor;
+    // Lit edges carry the absolute (1 + alpha) encoding; they take the
+    // selection color here, so a highlight never re-uploads edge colors.
+    vColor = iAlpha > 1.0 ? uHotColor : iColor;
     vAlpha = iAlpha;
 
     vec3 d = iB - iA;
@@ -73,6 +78,9 @@ const VERTEX_SHADER = /* glsl */ `
 
     vec4 mv = modelViewMatrix * vec4(P, 1.0);
     mv.z -= uDepthBias; // match edgeMaterial's 3D depth push
+    if (iAlpha <= 1.0) {
+      vAlpha *= 1.0 - uFadeAmount * smoothstep(uFadeRange.x, uFadeRange.y, -mv.z);
+    }
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -98,6 +106,9 @@ export interface CurvedEdgeMaterialUniforms {
   uSag: { value: number };
   uMode3d: { value: number };
   uDepthBias: { value: number };
+  uHotColor: { value: Color };
+  uFadeRange: { value: Vector2 };
+  uFadeAmount: { value: number };
 }
 
 export function createCurvedEdgeMaterial(sag: number): ShaderMaterial {
@@ -108,6 +119,9 @@ export function createCurvedEdgeMaterial(sag: number): ShaderMaterial {
       uSag: { value: sag },
       uMode3d: { value: 0 },
       uDepthBias: { value: 0 },
+      uHotColor: { value: new Color('#f97316') },
+      uFadeRange: { value: new Vector2(0, 1) },
+      uFadeAmount: { value: 0 },
     } satisfies CurvedEdgeMaterialUniforms,
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,

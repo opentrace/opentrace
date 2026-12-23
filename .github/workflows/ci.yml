@@ -127,7 +127,9 @@ jobs:
 
   e2e:
     name: Playwright Smoke
-    runs-on: ubuntu-latest
+    # ubuntu-latest is now 26.04, which Playwright 1.59 cannot install browsers
+    # on. Go back to ubuntu-latest once Playwright is upgraded to support it.
+    runs-on: ubuntu-24.04
     if: contains(github.event.pull_request.labels.*.name, 'preview-deploy')
     steps:
       - name: Wait for preview deployment

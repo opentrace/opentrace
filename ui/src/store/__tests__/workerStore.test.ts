@@ -63,6 +63,76 @@ async function makeStore() {
 
 const flushMicrotasks = () => new Promise<void>((r) => setTimeout(r, 0));
 
+describe('WorkerGraphStore discardRepo', () => {
+  it('removes a cancelled repo after its job stops, before any load or new job', async () => {
+    const { store, s } = await makeStore();
+    const calls: string[] = [];
+    s.call = vi.fn(async (method: string) => {
+      calls.push(method);
+      return method === 'importBatch'
+        ? { nodes_created: 5, relationships_created: 0 }
+        : { nodes: [], extraIds: [], labels: [], source: [], target: [] };
+    });
+    await store.importBatch({ nodes: [], relationships: [] });
+    let stop!: (nodesWritten: number) => void;
+    store.discardRepo('a/b', new Promise((r) => (stop = r)));
+
+    const waiting = [
+      store.fetchGraph(),
+      store.fetchGraphSkeleton(['File']),
+      store.fetchGraphPage({ type: 'File', offset: 0, limit: 1 }),
+      store.fetchStats(),
+      store.fetchMetadata(),
+      store.ensureReady(),
+    ];
+    await flushMicrotasks();
+    expect(calls).toEqual(['importBatch']);
+
+    stop(5);
+    await Promise.all(waiting);
+    expect(calls[1]).toBe('deleteRepo');
+    expect(calls.slice(2).sort()).toEqual([
+      'ensureReady',
+      'fetchGraph',
+      'fetchGraphPage',
+      'fetchGraphSkeleton',
+      'fetchMetadata',
+      'fetchStats',
+    ]);
+    expect(store.hasData()).toBe(false);
+  });
+
+  it('tries the removal again when it fails once', async () => {
+    const { store, s } = await makeStore();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let attempts = 0;
+    s.call = vi.fn(async (method: string) => {
+      if (method === 'deleteRepo' && ++attempts === 1) throw new Error('busy');
+    });
+    store.discardRepo('a/b', Promise.resolve(0));
+    await store.ensureReady();
+    expect(attempts).toBe(2);
+    expect(error).not.toHaveBeenCalled();
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it('keeps the store usable when the removal keeps failing', async () => {
+    const { store, s } = await makeStore();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    s.call = vi.fn(async (method: string) => {
+      if (method === 'deleteRepo') throw new Error('engine gone');
+    });
+    store.discardRepo('a/b', Promise.resolve(0));
+    await expect(store.ensureReady()).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalled();
+    warn.mockRestore();
+    error.mockRestore();
+  });
+});
+
 describe('WorkerGraphStore storeSource chunk pump', () => {
   it('a failed chunk is logged and the remaining chunks still post', async () => {
     const { store, s } = await makeStore();

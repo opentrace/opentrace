@@ -15,22 +15,9 @@
  */
 
 .help-drawer {
-  /* Floats over the full-width graph (like the chat panel + left side panel)
-   * with a translucent, blurred background so the graph shines through. */
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  /* Card shell comes from App.css ("Floating cards"). */
   width: var(--help-drawer-width, 380px);
-  max-width: 100%;
-  background: color-mix(in oklch, var(--background) 60%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-left: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
-  display: flex;
-  flex-direction: column;
   z-index: 10;
-  padding-top: 64px;
 }
 
 .help-content {
@@ -42,15 +29,13 @@
 .help-section + .help-section {
   margin-top: 24px;
   padding-top: 24px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-top: 1px solid var(--border);
 }
 
 .help-section h4 {
   margin: 0 0 12px 0;
   font-size: 0.8rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-weight: 500;
   color: var(--muted-foreground);
 }
 
@@ -93,7 +78,7 @@
   width: 100%;
   padding: 12px;
   background: none;
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent);
+  border: 1px solid var(--border);
   border-radius: calc(var(--radius) + 2px);
   color: var(--foreground);
   cursor: pointer;
@@ -109,7 +94,7 @@
 .help-action-btn svg {
   flex-shrink: 0;
   margin-top: 2px;
-  color: var(--primary);
+  color: var(--ring);
 }
 
 .help-action-text {
@@ -127,24 +112,6 @@
   font-size: 0.78rem;
   color: var(--muted-foreground);
   line-height: 1.4;
-}
-
-@media (max-width: 1024px) {
-  .app-body--mobile-split .help-drawer {
-    position: relative;
-    width: 100%;
-    flex: 1;
-    flex-shrink: 1;
-    min-height: 0;
-    padding-top: 0;
-    border-left: none;
-    padding-top: max(0px, env(safe-area-inset-top));
-    padding-bottom: max(0px, env(safe-area-inset-bottom));
-    /* Stacked below the graph on mobile — nothing behind it, so keep it opaque. */
-    background: var(--background);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
 }
 
 @media (max-width: 640px) {

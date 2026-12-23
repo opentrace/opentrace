@@ -18,7 +18,7 @@
   padding: 0 14px;
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
+  border-top: 1px solid var(--border);
 }
 
 .index-metadata-header {
@@ -42,7 +42,7 @@
 
 .index-metadata-entry + .index-metadata-entry {
   padding-top: 6px;
-  border-top: 1px solid color-mix(in oklch, var(--border) 15%, transparent);
+  border-top: 1px solid var(--border);
 }
 
 .index-metadata-row {

@@ -49,6 +49,13 @@
   background: transparent;
 }
 
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
 :root {
   font-family: var(--font-sans);
   line-height: 1.5;

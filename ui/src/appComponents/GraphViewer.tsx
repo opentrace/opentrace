@@ -16,7 +16,7 @@
 
 import {
   AddRepoModal,
-  GraphLegend,
+  GraphBadge,
   GraphToolbar,
   IndexingProgress,
   ThreeGraphCanvas,
@@ -58,7 +58,6 @@ import {
 } from '../config/graphSettingDefaults';
 import ExportModal from './ExportModal';
 import {
-  EmptyStateHeader,
   GraphErrorState,
   GraphLoadingState,
   GraphSearchEmpty,
@@ -67,6 +66,7 @@ import { GraphControlsBar } from './GraphControlsBar';
 import {
   GitHubStarButton,
   GraphToolbarActionButtons,
+  MobileAskButton,
   buildMobilePanelTabs,
 } from './GraphToolbarActions';
 import { PhysicsPanelContainer } from './PhysicsPanelContainer';
@@ -91,6 +91,16 @@ const INDEXING_STAGES = [
 /** The Three.js renderer (real 3D + 100k-node headroom) is the sole graph
  *  canvas; the legacy Pixi renderer has been removed. */
 const GraphCanvasImpl = ThreeGraphCanvas;
+
+/** Heights of the top bar and of the dock with its margin. */
+const TOP_BAR_INSET = 56;
+const DOCK_INSET = 64;
+
+/** The left card plus its margin, at its default width. */
+const SIDE_PANEL_INSET = 316;
+
+/** Free width needed to show the counts beside the centred dock. */
+const STATUS_MIN_WIDTH = 1270;
 
 /** localStorage key for the last-applied view preset id (or 'custom'). */
 const PRESET_STORAGE_KEY = 'ot-active-preset';
@@ -771,12 +781,23 @@ const GraphViewer = memo(
         if (!jobActive) setLiveMinimized(false);
       }, [jobActive]);
 
-      // The canvas is ALWAYS full-width now: the chat / help panels float over it
-      // as translucent overlays (like the left side panel) so the graph shines
-      // through them. `rightPanelInset` shifts the bottom-right graph controls
+      // The canvas is ALWAYS full-width: the chat / help panels are solid cards
+      // floating over it (like the left side panel). `rightPanelInset` shifts the bottom-right graph controls
       // clear of whichever right panel is open so they stay reachable.
       const graphWidth = width;
-      const rightPanelInset = showChat || showHelp ? chatWidth : 0;
+      // +16: the card's own margin from the window edge.
+      const rightPanelInset =
+        (showChat || showHelp || showSettings) && chatWidth > 0
+          ? chatWidth + 16
+          : 0;
+
+      // Center the graph between the open panels (desktop layout only).
+      const viewInset = {
+        left: width > 1024 ? SIDE_PANEL_INSET : 0,
+        right: width > 1024 ? rightPanelInset : 0,
+        top: TOP_BAR_INSET,
+        bottom: DOCK_INSET,
+      };
 
       // Auto-minimize once graph data has arrived (bridges "Loading graph..." modal
       // to the "Computing layout" overlay without flashing "no data").
@@ -823,10 +844,20 @@ const GraphViewer = memo(
         () => (
           <>
             <GitHubStarButton />
+            <MobileAskButton active={showChat} onClick={onToggleChat} />
           </>
         ),
-        [],
+        [showChat, onToggleChat],
       );
+
+      // What the graph shows, next to the logo: the repository, or how many.
+      const repoLabel = useMemo(() => {
+        const repos = graphData.nodes.filter((n) => n.type === 'Repository');
+        if (repos.length === 0) return null;
+        return repos.length === 1
+          ? repos[0].name
+          : `${repos.length} repositories`;
+      }, [graphData.nodes]);
 
       // --- Early returns for loading/error/empty states ---
 
@@ -877,14 +908,21 @@ const GraphViewer = memo(
         >
           <GraphToolbar
             logo={
-              <button
-                type="button"
-                className="header-logo header-logo--clickable"
-                onClick={() => setShowResetConfirm(true)}
-              >
-                <img src="/opentrace-logo.svg" alt="OpenTrace" />
-                <h1>OpenTrace</h1>
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="header-logo header-logo--clickable"
+                  onClick={() => setShowResetConfirm(true)}
+                >
+                  <img src="/opentrace-logo.svg" alt="OpenTrace" />
+                  <h1>opentrace</h1>
+                </button>
+                {repoLabel && (
+                  <span className="header-repo" title={repoLabel}>
+                    {repoLabel}
+                  </span>
+                )}
+              </>
             }
             searchQuery={v.toolbar.searchQuery}
             onSearchQueryChange={v.toolbar.onSearchQueryChange}
@@ -979,8 +1017,6 @@ const GraphViewer = memo(
             />
           )}
 
-          {v.isEmpty && showFullModal && <EmptyStateHeader />}
-
           {showFullModal && (
             <IndexingProgress
               {...toIndexingProps(jobState, activeRepoUrl)}
@@ -1042,9 +1078,19 @@ const GraphViewer = memo(
             </div>
           )}
 
-          <GraphLegend items={v.legendItems} linkItems={v.legendLinkItems} />
+          {/* Counts, bottom-left. Hidden when an open panel leaves too little
+              room beside the centred dock (the menu shows them on phones). */}
+          {!v.isEmpty && width - rightPanelInset >= STATUS_MIN_WIDTH && (
+            <GraphBadge
+              className="graph-status"
+              nodeCount={v.toolbar.nodeCount}
+              edgeCount={v.toolbar.edgeCount}
+              totalNodes={v.toolbar.totalNodes}
+              totalEdges={v.toolbar.totalEdges}
+            />
+          )}
 
-          {v.isEmpty && !showAddRepo && !showFullModal && (
+          {v.isEmpty && !showAddRepo && !showFullModal && !jobActive && (
             <div className="empty-state-overlay empty-state-overlay--inline">
               <div className="empty-state-content">
                 <p>No data in the graph yet.</p>
@@ -1123,6 +1169,8 @@ const GraphViewer = memo(
             zoomSizeExponent={v.settings.pixiZoomExponent}
             labelScale={v.settings.labelScale / 100}
             edgeOpacity={v.settings.edgeOpacity / 100}
+            edgePulses={v.settings.edgePulses}
+            viewInset={viewInset}
             chargeStrength={-v.settings.repulsion}
             linkDistance={v.settings.pixiLinkDist}
             compactConfig={compactConfigProp}
@@ -1133,20 +1181,6 @@ const GraphViewer = memo(
             animationSettings={animationSettings}
             style={{ isolation: 'isolate' }}
           />
-
-          {/* Hidden only when the graph strip is genuinely tiny (the
-              bottom-anchored legend wraps upward there and collides with any
-              top-anchored row). Above that, the bar rearranges itself instead:
-              it measures the toolbar and hangs below it, goes icon-only at
-              ≤900px, and wraps to a second line rather than underflowing. */}
-          {height >= 220 && (
-            <ViewPresetBar
-              presets={GRAPH_PRESETS}
-              activePresetId={activePresetId}
-              onSelectPreset={handleSelectPreset}
-              rightInset={rightPanelInset}
-            />
-          )}
 
           <NodeHoverCard info={hoverInfo} />
 
@@ -1249,72 +1283,82 @@ const GraphViewer = memo(
               setEdgeOpacity={v.settings.setEdgeOpacity}
               ambientMotion={v.settings.ambientMotion}
               setAmbientMotion={v.settings.setAmbientMotion}
+              edgePulses={v.settings.edgePulses}
+              setEdgePulses={v.settings.setEdgePulses}
             />
           )}
 
-          <GraphControlsBar
-            canvasRef={v.canvasRef}
-            onReplayBuild={() => v.canvasRef.current?.playBuildAnimation?.()}
-            graphFullscreen={graphFullscreen}
-            onToggleGraphFullscreen={onToggleGraphFullscreen}
-            zoomOnSelect={v.settings.zoomOnSelect}
-            setZoomOnSelect={v.settings.setZoomOnSelect}
-            showPhysicsPanel={showPhysicsPanel}
-            setShowPhysicsPanel={setShowPhysicsPanel}
-            physicsTriggerRef={physicsTriggerRef}
-            layoutMode={v.settings.layoutMode}
-            setLayoutMode={v.settings.setLayoutMode}
-            mode3d={v.settings.mode3d}
-            setMode3d={v.settings.setMode3d}
-            onUserAdjust={handleUserAdjust}
-            onResetGraph={() => {
-              const D = GRAPH_SETTING_DEFAULTS;
-              // 0. Drop the active-preset highlight — reset returns to the bare
-              //    defaults, which aren't one of the named presets.
-              setActivePresetId(null);
-              try {
-                localStorage.removeItem(PRESET_STORAGE_KEY);
-              } catch {
-                // ignore
-              }
-              // 1. Reset React state + clear localStorage.
-              v.settings.resetSettings();
-              // 2. Push EVERY setting to the renderer/layout-worker.
-              //    We do this even for settings the canvas already re-syncs
-              //    via prop-driven useEffects, because
-              //    those effects only fire when the prop *changes*. If
-              //    the React state already matched the default before
-              //    reset (e.g. layoutMode was 'compact' and the new
-              //    default is 'compact'), the effect wouldn't fire and
-              //    the renderer would be left in a stale state.
-              const c = v.canvasRef.current;
-              c?.setChargeStrength?.(-D.repulsion);
-              c?.setLinkDistance?.(D.pixiLinkDist);
-              c?.setCenterStrength?.(D.pixiCenter);
-              c?.setLayoutMode?.(D.layoutMode);
-              c?.updateCompactConfig?.({
-                radialStrength: D.compactRadial / 100,
-                communityPull: D.compactCommunity / 100,
-                centeringStrength: D.compactCentering / 100,
-                radiusScale: D.compactRadius,
-              });
-              c?.setZoomSizeExponent?.(D.pixiZoomExponent);
-              c?.setLabelScale?.(D.labelScale / 100);
-              c?.setEdgeOpacity?.(D.edgeOpacity / 100);
-              c?.set3DMode?.(D.mode3d);
-              c?.set3DSpeed?.(D.mode3dSpeed / 10000);
-              c?.set3DTilt?.(D.mode3dTilt / 100);
-              c?.set3DAutoRotate?.(true);
-              c?.setShowLabels?.(D.labelsVisible);
-              c?.setEdgesEnabled?.(
-                D.edgesVisible && !edgesAutoHiddenRef.current,
-              );
-              c?.setShowCommunityLabels?.(D.communityLabelsVisible);
-              // 3. Reheat physics + reset camera (the original behaviour).
-              c?.reheat?.();
-              c?.resetCamera?.();
-            }}
-          />
+          <div className="graph-dock">
+            <ViewPresetBar
+              presets={GRAPH_PRESETS}
+              activePresetId={activePresetId}
+              onSelectPreset={handleSelectPreset}
+            />
+            <span className="graph-dock-divider" aria-hidden />
+            <GraphControlsBar
+              canvasRef={v.canvasRef}
+              onReplayBuild={() => v.canvasRef.current?.playBuildAnimation?.()}
+              graphFullscreen={graphFullscreen}
+              onToggleGraphFullscreen={onToggleGraphFullscreen}
+              zoomOnSelect={v.settings.zoomOnSelect}
+              setZoomOnSelect={v.settings.setZoomOnSelect}
+              showPhysicsPanel={showPhysicsPanel}
+              setShowPhysicsPanel={setShowPhysicsPanel}
+              physicsTriggerRef={physicsTriggerRef}
+              layoutMode={v.settings.layoutMode}
+              setLayoutMode={v.settings.setLayoutMode}
+              mode3d={v.settings.mode3d}
+              setMode3d={v.settings.setMode3d}
+              onUserAdjust={handleUserAdjust}
+              onResetGraph={() => {
+                const D = GRAPH_SETTING_DEFAULTS;
+                // 0. Drop the active-preset highlight — reset returns to the bare
+                //    defaults, which aren't one of the named presets.
+                setActivePresetId(null);
+                try {
+                  localStorage.removeItem(PRESET_STORAGE_KEY);
+                } catch {
+                  // ignore
+                }
+                // 1. Reset React state + clear localStorage.
+                v.settings.resetSettings();
+                // 2. Push EVERY setting to the renderer/layout-worker.
+                //    We do this even for settings the canvas already re-syncs
+                //    via prop-driven useEffects, because
+                //    those effects only fire when the prop *changes*. If
+                //    the React state already matched the default before
+                //    reset (e.g. layoutMode was 'compact' and the new
+                //    default is 'compact'), the effect wouldn't fire and
+                //    the renderer would be left in a stale state.
+                const c = v.canvasRef.current;
+                c?.setChargeStrength?.(-D.repulsion);
+                c?.setLinkDistance?.(D.pixiLinkDist);
+                c?.setCenterStrength?.(D.pixiCenter);
+                c?.setLayoutMode?.(D.layoutMode);
+                c?.updateCompactConfig?.({
+                  radialStrength: D.compactRadial / 100,
+                  communityPull: D.compactCommunity / 100,
+                  centeringStrength: D.compactCentering / 100,
+                  radiusScale: D.compactRadius,
+                });
+                c?.setZoomSizeExponent?.(D.pixiZoomExponent);
+                c?.setLabelScale?.(D.labelScale / 100);
+                c?.setEdgeOpacity?.(D.edgeOpacity / 100);
+                c?.set3DMode?.(D.mode3d);
+                c?.set3DSpeed?.(D.mode3dSpeed / 10000);
+                c?.set3DTilt?.(D.mode3dTilt / 100);
+                c?.set3DAutoRotate?.(true);
+                c?.setShowLabels?.(D.labelsVisible);
+                c?.setEdgesEnabled?.(
+                  D.edgesVisible && !edgesAutoHiddenRef.current,
+                );
+                c?.setShowCommunityLabels?.(D.communityLabelsVisible);
+                // 3. Reheat physics + reset camera (the original behaviour).
+                c?.reheat?.();
+                c?.resetCamera?.();
+              }}
+            />
+          </div>
         </div>
       );
     },

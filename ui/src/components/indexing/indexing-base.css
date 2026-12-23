@@ -23,14 +23,13 @@
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(4px);
 }
 
 /* ── Card ─────────────────────────────────────── */
 .modal-card {
   background: var(--card);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
-  border-radius: calc(var(--radius) + 8px);
+  border: 1px solid var(--border);
+  border-radius: 20px;
   padding: 36px 32px 28px;
   width: 460px;
   max-width: 90vw;
@@ -57,8 +56,9 @@
 
 .modal-card h2 {
   margin: 0;
-  font-size: 1.15rem;
-  font-weight: 600;
+  font-size: 1.3rem;
+  letter-spacing: -0.02em;
+  font-weight: 500;
   color: var(--foreground);
 }
 
@@ -72,11 +72,12 @@
   padding: 14px 24px;
   margin-top: 16px;
   font-size: 0.95rem;
-  font-weight: 600;
+  font-weight: 500;
+  font-family: inherit;
   color: var(--primary-foreground);
   background: var(--primary);
   border: none;
-  border-radius: 14px;
+  border-radius: 999px;
   cursor: pointer;
   transition:
     background 0.15s,

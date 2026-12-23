@@ -123,7 +123,7 @@ export default function ChatPanel({
   const panelRef = useRef<HTMLDivElement>(null);
   const { width: panelWidth, handleMouseDown } = useResizablePanel({
     storageKey: 'ot_chat_panel_width',
-    defaultWidth: 480,
+    defaultWidth: 400,
     minWidth: 320,
     maxWidth: 800,
     side: 'left',
@@ -1120,7 +1120,7 @@ export default function ChatPanel({
             <path d="M4 17v2" />
             <path d="M5 18H3" />
           </svg>
-          <h3>AI Assistant</h3>
+          <h3>Ask the graph</h3>
           {!showSettingsView &&
             !showHistory &&
             (apiKey || providerId === 'local') && (

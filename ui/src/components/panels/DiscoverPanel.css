@@ -36,7 +36,7 @@
 .discover-filter-input {
   flex: 1;
   background: color-mix(in oklch, var(--accent) 40%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 5px 28px 5px 10px;
   font-size: 0.78rem;
@@ -129,14 +129,14 @@
 
 .discover-tree-row--selected .discover-tree-name {
   color: var(--primary);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* Hop-distance highlight — intensity set via --hop-intensity CSS variable */
 .discover-tree-row--hop {
   background: color-mix(
     in oklch,
-    var(--primary) calc(var(--hop-intensity) * 18%),
+    var(--ring) calc(var(--hop-intensity) * 18%),
     transparent
   );
 }
@@ -144,7 +144,7 @@
 .discover-tree-row--hop .discover-tree-name {
   color: color-mix(
     in oklch,
-    var(--primary) calc(var(--hop-intensity) * 100%),
+    var(--ring) calc(var(--hop-intensity) * 100%),
     var(--foreground)
   );
 }
@@ -195,7 +195,7 @@
   height: 16px;
   border-radius: 8px;
   background: color-mix(in oklch, var(--muted) 60%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
+  border: 1px solid var(--border);
   flex-shrink: 0;
   transition:
     background 0.2s,

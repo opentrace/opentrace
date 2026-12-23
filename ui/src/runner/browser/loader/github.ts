@@ -20,9 +20,8 @@
  * Downloads a zipball via the /fn/archive proxy (single request).
  */
 
-import { unzipSync } from 'fflate';
 import {
-  extractFilesFromZip,
+  extractFilesFromArchive,
   fetchResolvedArchive,
   type UrlLoaderOptions,
 } from './shared';
@@ -88,9 +87,7 @@ async function fetchViaZipball(
     signal,
     onProgress,
   );
-  const entries = unzipSync(data);
-
-  const files = extractFilesFromZip(entries, onProgress);
+  const files = await extractFilesFromArchive(data, onProgress);
 
   return {
     owner,

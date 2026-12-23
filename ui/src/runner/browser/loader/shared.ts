@@ -28,6 +28,7 @@ import {
   IMAGE_EXTENSIONS,
   MAX_FILE_SIZE,
 } from './constants';
+import { unzipSync } from 'fflate';
 import type { RepoFile } from '../types';
 
 // --- Progress reporting ---
@@ -110,24 +111,99 @@ export function extractFilesFromZip(
   entries: Record<string, Uint8Array>,
   onProgress?: (progress: FetchProgress) => void,
 ): RepoFile[] {
-  const prefix = detectZipPrefix(entries);
-  const allPaths = Object.keys(entries);
-  const eligibleTotal = allPaths.filter((p) => !p.endsWith('/')).length;
+  const paths = Object.keys(entries);
   const files: RepoFile[] = [];
+  addFilesFromEntries(files, entries, {
+    prefix: detectZipPrefix(entries),
+    total: paths.filter((p) => !p.endsWith('/')).length,
+    onProgress,
+  });
+  return files;
+}
 
-  for (const fullPath of allPaths) {
-    const relPath = prefix ? fullPath.slice(prefix.length) : fullPath;
-    if (!relPath || relPath.endsWith('/')) continue;
+/** Inflated bytes held at once while unpacking an archive. */
+const UNZIP_BATCH_BYTES = 16 * 1024 * 1024;
 
-    const raw = entries[fullPath];
-    if (raw.length > MAX_FILE_SIZE) continue;
+/**
+ * Unpack a repo archive into {@link RepoFile}s, a few megabytes at a time.
+ *
+ * Inflating the whole archive first (as `unzipSync(data)` does) holds every
+ * byte of the repo, including files that are thrown away, next to the zip and
+ * the decoded text. On a large repo that alone is enough to kill a phone tab.
+ */
+export async function extractFilesFromArchive(
+  data: Uint8Array,
+  onProgress?: (progress: FetchProgress) => void,
+): Promise<RepoFile[]> {
+  // First pass reads only the directory: what's in there, and what we want.
+  let prefix: string | undefined;
+  let total = 0;
+  let batchBytes = 0;
+  const batches: Set<string>[] = [];
+  unzipSync(data, {
+    filter: ({ name, originalSize }) => {
+      prefix ??= detectZipPrefix({ [name]: data });
+      if (!name.endsWith('/')) total++;
+      const relPath = name.slice(prefix.length);
+      if (originalSize > MAX_FILE_SIZE || !isWantedPath(relPath)) return false;
+      if (
+        batches.length === 0 ||
+        batchBytes + originalSize > UNZIP_BATCH_BYTES
+      ) {
+        batches.push(new Set());
+        batchBytes = 0;
+      }
+      batches[batches.length - 1].add(name);
+      batchBytes += originalSize;
+      return false;
+    },
+  });
 
-    const parts = relPath.split('/');
-    if (isExcludedDir(parts)) continue;
+  const files: RepoFile[] = [];
+  for (const batch of batches) {
+    const entries = unzipSync(data, { filter: ({ name }) => batch.has(name) });
+    addFilesFromEntries(files, entries, {
+      prefix: prefix ?? '',
+      total,
+      onProgress,
+    });
+    // Let the page paint, and the previous batch be collected.
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  return files;
+}
 
-    const dotIdx = relPath.lastIndexOf('.');
-    const ext = dotIdx >= 0 ? relPath.slice(dotIdx).toLowerCase() : '';
-    const isImage = IMAGE_EXTENSIONS.has(ext) && ext !== '.svg';
+function extensionOf(path: string): string {
+  const dotIdx = path.lastIndexOf('.');
+  return dotIdx >= 0 ? path.slice(dotIdx).toLowerCase() : '';
+}
+
+function isImageExtension(ext: string): boolean {
+  return IMAGE_EXTENSIONS.has(ext) && ext !== '.svg';
+}
+
+/** Whether a repo-relative path is a file we keep, judging by its name. */
+function isWantedPath(relPath: string): boolean {
+  if (!relPath || relPath.endsWith('/')) return false;
+  if (isExcludedDir(relPath.split('/'))) return false;
+  const ext = extensionOf(relPath);
+  return isImageExtension(ext) || !BINARY_EXTENSIONS.has(ext);
+}
+
+/** Decode the wanted entries and append them to `files`. */
+function addFilesFromEntries(
+  files: RepoFile[],
+  entries: Record<string, Uint8Array>,
+  opts: {
+    prefix: string;
+    total: number;
+    onProgress?: (progress: FetchProgress) => void;
+  },
+): void {
+  for (const [fullPath, raw] of Object.entries(entries)) {
+    const relPath = fullPath.slice(opts.prefix.length);
+    if (raw.length > MAX_FILE_SIZE || !isWantedPath(relPath)) continue;
+    const isImage = isImageExtension(extensionOf(relPath));
 
     if (isImage) {
       files.push({
@@ -137,7 +213,7 @@ export function extractFilesFromZip(
         size: raw.length,
         binary: true,
       });
-    } else if (BINARY_EXTENSIONS.has(ext) || isBinaryData(raw)) {
+    } else if (isBinaryData(raw)) {
       // Skip non-image binary files — they can't be parsed or displayed
       continue;
     } else {
@@ -149,15 +225,13 @@ export function extractFilesFromZip(
       });
     }
 
-    onProgress?.({
+    opts.onProgress?.({
       phase: 'blobs',
       current: files.length,
-      total: eligibleTotal,
+      total: opts.total,
       fileName: relPath,
     });
   }
-
-  return files;
 }
 
 /** Response from the archive resolve endpoint. */
@@ -230,25 +304,27 @@ export async function fetchResolvedArchive(
 
   // Stream with progress
   const reader = zipRes.body.getReader();
-  const chunks: Uint8Array[] = [];
+  // Write into one buffer of the announced size, so the archive isn't held
+  // twice (chunks + joined copy). Grows if the size was missing or wrong.
+  let buf = new Uint8Array(total || 1024 * 1024);
   let received = 0;
 
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    chunks.push(value);
+    if (received + value.length > buf.length) {
+      const grown = new Uint8Array(
+        Math.max(received + value.length, buf.length * 2),
+      );
+      grown.set(buf.subarray(0, received));
+      buf = grown;
+    }
+    buf.set(value, received);
     received += value.length;
     onProgress?.({ phase: 'download', current: received, total });
   }
 
-  // Concatenate chunks
-  const buf = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    buf.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return { data: buf, gitMeta };
+  return { data: buf.subarray(0, received), gitMeta };
 }
 
 /**
